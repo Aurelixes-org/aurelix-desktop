@@ -1,0 +1,3557 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aurelixes.link/contracts/client-schemas.json",
+  "title": "@aurelix/contracts (Desktop Client Subset — Windows & Linux)",
+  "$defs": {
+    "accountCredentialsSchema": {
+      "type": "object",
+      "properties": {
+        "subscription": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rotatedAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "nextRotationAt": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "url",
+            "token",
+            "rotatedAt",
+            "nextRotationAt"
+          ],
+          "additionalProperties": false
+        },
+        "memberships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "membershipId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "planId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "orderId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fulfillmentStatus": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "not_started",
+                      "queued",
+                      "running",
+                      "ready",
+                      "manual_required",
+                      "preflight_passed"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hasDedicatedNode": {
+                "type": "boolean"
+              },
+              "planName": {
+                "type": "string"
+              },
+              "planNameEn": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "planDescription": {
+                "type": "string",
+                "maxLength": 10000
+              },
+              "planDescriptionEn": {
+                "type": "string",
+                "maxLength": 10000
+              },
+              "planType": {
+                "type": "string",
+                "enum": [
+                  "shared",
+                  "dedicated"
+                ]
+              },
+              "subscriptionType": {
+                "type": "string",
+                "enum": [
+                  "one-time",
+                  "subscription"
+                ]
+              },
+              "billingSubscription": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "incomplete",
+                          "incomplete_expired",
+                          "trialing",
+                          "active",
+                          "past_due",
+                          "canceled",
+                          "unpaid",
+                          "paused"
+                        ]
+                      },
+                      "cancelAtPeriodEnd": {
+                        "type": "boolean"
+                      },
+                      "currentPeriodEnd": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "nextChargeAt": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "recurringPrice": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9]\\d{0,11})$"
+                          },
+                          "currency": {
+                            "type": "string",
+                            "enum": [
+                              "CNY",
+                              "USD",
+                              "AUD"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "canCancel": {
+                        "type": "boolean"
+                      },
+                      "canResume": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "cancelAtPeriodEnd",
+                      "currentPeriodEnd",
+                      "nextChargeAt",
+                      "recurringPrice",
+                      "canCancel",
+                      "canResume"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refundablePurchase": {
+                "type": "boolean"
+              },
+              "refundRequest": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "processing",
+                          "succeeded",
+                          "rejected",
+                          "failed"
+                        ]
+                      },
+                      "price": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9]\\d{0,11})$"
+                          },
+                          "currency": {
+                            "type": "string",
+                            "enum": [
+                              "CNY",
+                              "USD",
+                              "AUD"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "reviewNote": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 500
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "refundedAt": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status",
+                      "reviewNote",
+                      "createdAt",
+                      "refundedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,11})$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "CNY",
+                          "USD"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "descriptionFormat": {
+                "type": "string",
+                "enum": [
+                  "plain",
+                  "markdown"
+                ]
+              },
+              "startsAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "monthlyTrafficBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "usedTrafficBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d{0,29})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "usage": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "rawUplinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "rawDownlinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "rawTotalBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "billedUplinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "billedDownlinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "billedTotalBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "collectedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "complete": {
+                        "type": "boolean"
+                      },
+                      "stale": {
+                        "type": "boolean"
+                      },
+                      "period": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "rawUplinkBytes",
+                      "rawDownlinkBytes",
+                      "rawTotalBytes",
+                      "billedUplinkBytes",
+                      "billedDownlinkBytes",
+                      "billedTotalBytes",
+                      "collectedAt",
+                      "complete",
+                      "stale",
+                      "period"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "deviceLimit": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "boundDeviceCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "connectionCode": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "applied",
+                  "partial",
+                  "expired",
+                  "plan-closed",
+                  "user-disabled",
+                  "quota-exhausted",
+                  "cancelled"
+                ]
+              },
+              "serviceState": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "preparing",
+                  "limited",
+                  "pausing",
+                  "paused",
+                  "expired",
+                  "cancelled"
+                ]
+              },
+              "rotatedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "nextRotationAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "membershipId",
+              "planName",
+              "startsAt",
+              "expiresAt",
+              "monthlyTrafficBytes",
+              "usedTrafficBytes",
+              "connectionCode",
+              "status",
+              "rotatedAt",
+              "nextRotationAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "subscription",
+        "memberships"
+      ],
+      "additionalProperties": false
+    },
+    "accountRefundSummarySchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "processing",
+            "succeeded",
+            "rejected",
+            "failed"
+          ]
+        },
+        "price": {
+          "type": "object",
+          "properties": {
+            "amountMinor": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,11})$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "CNY",
+                "USD",
+                "AUD"
+              ]
+            }
+          },
+          "required": [
+            "amountMinor",
+            "currency"
+          ],
+          "additionalProperties": false
+        },
+        "reviewNote": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "refundedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "reviewNote",
+        "createdAt",
+        "refundedAt"
+      ],
+      "additionalProperties": false
+    },
+    "accountSubscriptionSummarySchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "incomplete",
+            "incomplete_expired",
+            "trialing",
+            "active",
+            "past_due",
+            "canceled",
+            "unpaid",
+            "paused"
+          ]
+        },
+        "cancelAtPeriodEnd": {
+          "type": "boolean"
+        },
+        "currentPeriodEnd": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "nextChargeAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recurringPrice": {
+          "type": "object",
+          "properties": {
+            "amountMinor": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,11})$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "CNY",
+                "USD",
+                "AUD"
+              ]
+            }
+          },
+          "required": [
+            "amountMinor",
+            "currency"
+          ],
+          "additionalProperties": false
+        },
+        "canCancel": {
+          "type": "boolean"
+        },
+        "canResume": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "cancelAtPeriodEnd",
+        "currentPeriodEnd",
+        "nextChargeAt",
+        "recurringPrice",
+        "canCancel",
+        "canResume"
+      ],
+      "additionalProperties": false
+    },
+    "clientAccountSummarySchema": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{24}$"
+            },
+            "email": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "disabled"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "email",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "subscription": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "token": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{43}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rotatedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "nextRotationAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "url",
+                "token",
+                "rotatedAt",
+                "nextRotationAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memberships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "membershipId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "planId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "orderId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fulfillmentStatus": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "not_started",
+                      "queued",
+                      "running",
+                      "ready",
+                      "manual_required",
+                      "preflight_passed"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hasDedicatedNode": {
+                "type": "boolean"
+              },
+              "planName": {
+                "type": "string"
+              },
+              "planNameEn": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "planDescription": {
+                "type": "string",
+                "maxLength": 10000
+              },
+              "planDescriptionEn": {
+                "type": "string",
+                "maxLength": 10000
+              },
+              "planType": {
+                "type": "string",
+                "enum": [
+                  "shared",
+                  "dedicated"
+                ]
+              },
+              "subscriptionType": {
+                "type": "string",
+                "enum": [
+                  "one-time",
+                  "subscription"
+                ]
+              },
+              "billingSubscription": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "incomplete",
+                          "incomplete_expired",
+                          "trialing",
+                          "active",
+                          "past_due",
+                          "canceled",
+                          "unpaid",
+                          "paused"
+                        ]
+                      },
+                      "cancelAtPeriodEnd": {
+                        "type": "boolean"
+                      },
+                      "currentPeriodEnd": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "nextChargeAt": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "recurringPrice": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9]\\d{0,11})$"
+                          },
+                          "currency": {
+                            "type": "string",
+                            "enum": [
+                              "CNY",
+                              "USD",
+                              "AUD"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "canCancel": {
+                        "type": "boolean"
+                      },
+                      "canResume": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "cancelAtPeriodEnd",
+                      "currentPeriodEnd",
+                      "nextChargeAt",
+                      "recurringPrice",
+                      "canCancel",
+                      "canResume"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refundablePurchase": {
+                "type": "boolean"
+              },
+              "refundRequest": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "processing",
+                          "succeeded",
+                          "rejected",
+                          "failed"
+                        ]
+                      },
+                      "price": {
+                        "type": "object",
+                        "properties": {
+                          "amountMinor": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9]\\d{0,11})$"
+                          },
+                          "currency": {
+                            "type": "string",
+                            "enum": [
+                              "CNY",
+                              "USD",
+                              "AUD"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amountMinor",
+                          "currency"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "reviewNote": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 500
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "refundedAt": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status",
+                      "reviewNote",
+                      "createdAt",
+                      "refundedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "amountMinor": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,11})$"
+                      },
+                      "currency": {
+                        "type": "string",
+                        "enum": [
+                          "CNY",
+                          "USD"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "amountMinor",
+                      "currency"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "descriptionFormat": {
+                "type": "string",
+                "enum": [
+                  "plain",
+                  "markdown"
+                ]
+              },
+              "startsAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "monthlyTrafficBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "usedTrafficBytes": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d{0,29})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "usage": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "rawUplinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "rawDownlinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "rawTotalBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "billedUplinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "billedDownlinkBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "billedTotalBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,29})$"
+                      },
+                      "collectedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "complete": {
+                        "type": "boolean"
+                      },
+                      "stale": {
+                        "type": "boolean"
+                      },
+                      "period": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "rawUplinkBytes",
+                      "rawDownlinkBytes",
+                      "rawTotalBytes",
+                      "billedUplinkBytes",
+                      "billedDownlinkBytes",
+                      "billedTotalBytes",
+                      "collectedAt",
+                      "complete",
+                      "stale",
+                      "period"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "deviceLimit": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "boundDeviceCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "connectionCode": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "applied",
+                  "partial",
+                  "expired",
+                  "plan-closed",
+                  "user-disabled",
+                  "quota-exhausted",
+                  "cancelled"
+                ]
+              },
+              "serviceState": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "preparing",
+                  "limited",
+                  "pausing",
+                  "paused",
+                  "expired",
+                  "cancelled"
+                ]
+              },
+              "rotatedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "nextRotationAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "membershipId",
+              "planName",
+              "startsAt",
+              "expiresAt",
+              "monthlyTrafficBytes",
+              "usedTrafficBytes",
+              "connectionCode",
+              "status",
+              "rotatedAt",
+              "nextRotationAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "deviceLimit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "traffic": {
+          "type": "object",
+          "properties": {
+            "balanceBytes": {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,24})$"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string"
+                      },
+                      "userId": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "purchase"
+                      },
+                      "deltaBytes": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "balanceAfterBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,24})$"
+                      },
+                      "orderId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "membershipId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "period": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "settledOverflowBytes": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9]\\d{0,24})$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "waivedBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,24})$"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "remainingBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,24})$"
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "userId",
+                      "revision",
+                      "kind",
+                      "deltaBytes",
+                      "balanceAfterBytes",
+                      "orderId",
+                      "membershipId",
+                      "period",
+                      "settledOverflowBytes",
+                      "waivedBytes",
+                      "createdAt",
+                      "remainingBytes"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operationId": {
+                        "type": "string"
+                      },
+                      "userId": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "usage"
+                      },
+                      "deltaBytes": {
+                        "type": "string",
+                        "pattern": "^-?\\d+$"
+                      },
+                      "balanceAfterBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,24})$"
+                      },
+                      "orderId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "membershipId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "period": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "settledOverflowBytes": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9]\\d{0,24})$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "waivedBytes": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9]\\d{0,24})$"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "remainingBytes": {
+                        "type": "null"
+                      }
+                    },
+                    "required": [
+                      "operationId",
+                      "userId",
+                      "revision",
+                      "kind",
+                      "deltaBytes",
+                      "balanceAfterBytes",
+                      "orderId",
+                      "membershipId",
+                      "period",
+                      "settledOverflowBytes",
+                      "waivedBytes",
+                      "createdAt",
+                      "remainingBytes"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "hasMore": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "balanceBytes",
+            "revision",
+            "entries",
+            "hasMore"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "user",
+        "subscription",
+        "memberships",
+        "deviceLimit"
+      ],
+      "additionalProperties": false
+    },
+    "clientAuthTokensSchema": {
+      "type": "object",
+      "properties": {
+        "accessToken": {
+          "type": "string",
+          "minLength": 1
+        },
+        "refreshToken": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "tokenType": {
+          "type": "string",
+          "const": "Bearer"
+        }
+      },
+      "required": [
+        "accessToken",
+        "refreshToken",
+        "expiresAt",
+        "tokenType"
+      ],
+      "additionalProperties": false
+    },
+    "clientBindDeviceRequestSchema": {
+      "type": "object",
+      "properties": {
+        "membershipId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "device": {
+          "type": "object",
+          "properties": {
+            "hwid": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "osVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "arch": {
+              "type": "string",
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "appVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "deviceName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "hwid",
+            "osVersion",
+            "arch",
+            "appVersion",
+            "deviceName"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "membershipId",
+        "device"
+      ],
+      "additionalProperties": false
+    },
+    "clientBindDeviceResponseSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "membershipId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "hwid": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "deviceName": {
+              "type": "string"
+            },
+            "osVersion": {
+              "type": "string"
+            },
+            "arch": {
+              "type": "string",
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "appVersion": {
+              "type": "string"
+            },
+            "lastSeenAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "isCurrent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "hwid",
+            "deviceName",
+            "osVersion",
+            "arch",
+            "appVersion",
+            "lastSeenAt",
+            "createdAt",
+            "isCurrent"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "additionalProperties": false
+    },
+    "clientDeviceListSchema": {
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "membershipId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "hwid": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "deviceName": {
+                "type": "string"
+              },
+              "osVersion": {
+                "type": "string"
+              },
+              "arch": {
+                "type": "string",
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ]
+              },
+              "appVersion": {
+                "type": "string"
+              },
+              "lastSeenAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "isCurrent": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "hwid",
+              "deviceName",
+              "osVersion",
+              "arch",
+              "appVersion",
+              "lastSeenAt",
+              "createdAt",
+              "isCurrent"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "additionalProperties": false
+    },
+    "clientDeviceSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "membershipId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "hwid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "deviceName": {
+          "type": "string"
+        },
+        "osVersion": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string",
+          "enum": [
+            "arm64",
+            "x86_64"
+          ]
+        },
+        "appVersion": {
+          "type": "string"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "isCurrent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "hwid",
+        "deviceName",
+        "osVersion",
+        "arch",
+        "appVersion",
+        "lastSeenAt",
+        "createdAt",
+        "isCurrent"
+      ],
+      "additionalProperties": false
+    },
+    "clientErrorCodeSchema": {
+      "type": "string",
+      "enum": [
+        "INVALID_CREDENTIALS",
+        "INVALID_OAUTH_CODE",
+        "PKCE_VERIFICATION_FAILED",
+        "DEVICE_LIMIT_EXCEEDED",
+        "TOKEN_REUSE_DETECTED",
+        "CLIENT_UPGRADE_REQUIRED",
+        "AUTH_REQUIRED",
+        "INVALID_REFRESH_TOKEN",
+        "DEVICE_NOT_FOUND",
+        "MEMBERSHIP_NOT_FOUND",
+        "MEMBERSHIP_INACTIVE",
+        "SUBSCRIPTION_NOT_FOUND",
+        "SUBSCRIPTION_NO_READY_NODES",
+        "INVALID_REQUEST",
+        "RATE_LIMITED",
+        "ACCOUNT_DISABLED"
+      ]
+    },
+    "clientErrorResponseSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "INVALID_CREDENTIALS",
+            "INVALID_OAUTH_CODE",
+            "PKCE_VERIFICATION_FAILED",
+            "DEVICE_LIMIT_EXCEEDED",
+            "TOKEN_REUSE_DETECTED",
+            "CLIENT_UPGRADE_REQUIRED",
+            "AUTH_REQUIRED",
+            "INVALID_REFRESH_TOKEN",
+            "DEVICE_NOT_FOUND",
+            "MEMBERSHIP_NOT_FOUND",
+            "MEMBERSHIP_INACTIVE",
+            "SUBSCRIPTION_NOT_FOUND",
+            "SUBSCRIPTION_NO_READY_NODES",
+            "INVALID_REQUEST",
+            "RATE_LIMITED",
+            "ACCOUNT_DISABLED"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "clientLogoutRequestSchema": {
+      "type": "object",
+      "properties": {
+        "refreshToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 256
+        },
+        "hwid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "hwid"
+      ],
+      "additionalProperties": false
+    },
+    "clientOAuthExchangeRequestSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 256
+        },
+        "codeVerifier": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        },
+        "redirectUri": {
+          "type": "string",
+          "const": "aurelix://auth/callback"
+        },
+        "device": {
+          "type": "object",
+          "properties": {
+            "hwid": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "osVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "arch": {
+              "type": "string",
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "appVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "deviceName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "hwid",
+            "osVersion",
+            "arch",
+            "appVersion",
+            "deviceName"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "code",
+        "codeVerifier",
+        "redirectUri",
+        "device"
+      ],
+      "additionalProperties": false
+    },
+    "clientPasswordLoginRequestSchema": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "device": {
+          "type": "object",
+          "properties": {
+            "hwid": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "osVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "arch": {
+              "type": "string",
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "appVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "deviceName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "hwid",
+            "osVersion",
+            "arch",
+            "appVersion",
+            "deviceName"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "email",
+        "password",
+        "device"
+      ],
+      "additionalProperties": false
+    },
+    "clientRefreshRequestSchema": {
+      "type": "object",
+      "properties": {
+        "refreshToken": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 256
+        },
+        "hwid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "refreshToken",
+        "hwid"
+      ],
+      "additionalProperties": false
+    },
+    "clientUserSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{24}$"
+        },
+        "email": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "disabled"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "descriptionFormatSchema": {
+      "type": "string",
+      "enum": [
+        "plain",
+        "markdown"
+      ]
+    },
+    "deviceArchSchema": {
+      "type": "string",
+      "enum": [
+        "arm64",
+        "x86_64"
+      ]
+    },
+    "deviceMetadataSchema": {
+      "type": "object",
+      "properties": {
+        "hwid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "osVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "arch": {
+          "type": "string",
+          "enum": [
+            "arm64",
+            "x86_64"
+          ]
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "deviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "hwid",
+        "osVersion",
+        "arch",
+        "appVersion",
+        "deviceName"
+      ],
+      "additionalProperties": false
+    },
+    "hwidSchema": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "membershipConnectionCodeSchema": {
+      "type": "object",
+      "properties": {
+        "membershipId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "planId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "orderId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fulfillmentStatus": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "not_started",
+                "queued",
+                "running",
+                "ready",
+                "manual_required",
+                "preflight_passed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hasDedicatedNode": {
+          "type": "boolean"
+        },
+        "planName": {
+          "type": "string"
+        },
+        "planNameEn": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "planDescription": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "planDescriptionEn": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "planType": {
+          "type": "string",
+          "enum": [
+            "shared",
+            "dedicated"
+          ]
+        },
+        "subscriptionType": {
+          "type": "string",
+          "enum": [
+            "one-time",
+            "subscription"
+          ]
+        },
+        "billingSubscription": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "incomplete",
+                    "incomplete_expired",
+                    "trialing",
+                    "active",
+                    "past_due",
+                    "canceled",
+                    "unpaid",
+                    "paused"
+                  ]
+                },
+                "cancelAtPeriodEnd": {
+                  "type": "boolean"
+                },
+                "currentPeriodEnd": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "nextChargeAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recurringPrice": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,11})$"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "CNY",
+                        "USD",
+                        "AUD"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ],
+                  "additionalProperties": false
+                },
+                "canCancel": {
+                  "type": "boolean"
+                },
+                "canResume": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "status",
+                "cancelAtPeriodEnd",
+                "currentPeriodEnd",
+                "nextChargeAt",
+                "recurringPrice",
+                "canCancel",
+                "canResume"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refundablePurchase": {
+          "type": "boolean"
+        },
+        "refundRequest": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "processing",
+                    "succeeded",
+                    "rejected",
+                    "failed"
+                  ]
+                },
+                "price": {
+                  "type": "object",
+                  "properties": {
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,11})$"
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "CNY",
+                        "USD",
+                        "AUD"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amountMinor",
+                    "currency"
+                  ],
+                  "additionalProperties": false
+                },
+                "reviewNote": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "refundedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "status",
+                "reviewNote",
+                "createdAt",
+                "refundedAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "amountMinor": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,11})$"
+                },
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ]
+                }
+              },
+              "required": [
+                "amountMinor",
+                "currency"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "descriptionFormat": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "markdown"
+          ]
+        },
+        "startsAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "monthlyTrafficBytes": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usedTrafficBytes": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,29})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "rawUplinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "rawDownlinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "rawTotalBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "billedUplinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "billedDownlinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "billedTotalBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "collectedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "complete": {
+                  "type": "boolean"
+                },
+                "stale": {
+                  "type": "boolean"
+                },
+                "period": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rawUplinkBytes",
+                "rawDownlinkBytes",
+                "rawTotalBytes",
+                "billedUplinkBytes",
+                "billedDownlinkBytes",
+                "billedTotalBytes",
+                "collectedAt",
+                "complete",
+                "stale",
+                "period"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deviceLimit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boundDeviceCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "connectionCode": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "applied",
+            "partial",
+            "expired",
+            "plan-closed",
+            "user-disabled",
+            "quota-exhausted",
+            "cancelled"
+          ]
+        },
+        "serviceState": {
+          "type": "string",
+          "enum": [
+            "active",
+            "preparing",
+            "limited",
+            "pausing",
+            "paused",
+            "expired",
+            "cancelled"
+          ]
+        },
+        "rotatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextRotationAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "membershipId",
+        "planName",
+        "startsAt",
+        "expiresAt",
+        "monthlyTrafficBytes",
+        "usedTrafficBytes",
+        "connectionCode",
+        "status",
+        "rotatedAt",
+        "nextRotationAt"
+      ],
+      "additionalProperties": false
+    },
+    "membershipSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{24}$"
+        },
+        "planId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "planName": {
+          "type": "string"
+        },
+        "planNameEn": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "planDescription": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "planDescriptionEn": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "planType": {
+          "type": "string",
+          "enum": [
+            "shared",
+            "dedicated"
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "amountMinor": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,11})$"
+                },
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ]
+                }
+              },
+              "required": [
+                "amountMinor",
+                "currency"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "descriptionFormat": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "markdown"
+          ]
+        },
+        "dedicatedNodeId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "poolId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cycle": {
+          "type": "object",
+          "properties": {
+            "unit": {
+              "type": "string",
+              "enum": [
+                "month",
+                "year"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            }
+          },
+          "required": [
+            "unit",
+            "count"
+          ],
+          "additionalProperties": false
+        },
+        "startsAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "monthlyTrafficBytes": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "campaign",
+            "order"
+          ]
+        },
+        "initialOrderId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subscriptionType": {
+          "type": "string",
+          "enum": [
+            "one-time",
+            "subscription"
+          ]
+        },
+        "latestRenewalOrderId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cloudInstanceId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "renewalMode": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "automatic"
+          ]
+        },
+        "paymentAuthorizationId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextChargeAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "campaignId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "applied",
+            "partial",
+            "expired",
+            "plan-closed",
+            "user-disabled",
+            "quota-exhausted",
+            "cancelled"
+          ]
+        },
+        "serviceState": {
+          "type": "string",
+          "enum": [
+            "active",
+            "preparing",
+            "limited",
+            "pausing",
+            "paused",
+            "expired",
+            "cancelled"
+          ]
+        },
+        "cancelledAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelledBy": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelReason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "fraud_dispute",
+                "policy_violation",
+                "admin_action",
+                "user_request"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelNote": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nodeId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "applied",
+                  "removed"
+                ]
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "grant",
+                  "revoke"
+                ]
+              },
+              "errorCode": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "nodeId",
+              "revision",
+              "status",
+              "errorCode"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "errorCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usedTrafficBytes": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,29})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "rawUplinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "rawDownlinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "rawTotalBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "billedUplinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "billedDownlinkBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "billedTotalBytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,29})$"
+                },
+                "collectedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "complete": {
+                  "type": "boolean"
+                },
+                "stale": {
+                  "type": "boolean"
+                },
+                "period": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rawUplinkBytes",
+                "rawDownlinkBytes",
+                "rawTotalBytes",
+                "billedUplinkBytes",
+                "billedDownlinkBytes",
+                "billedTotalBytes",
+                "collectedAt",
+                "complete",
+                "stale",
+                "period"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "planId",
+        "planName",
+        "poolId",
+        "cycle",
+        "startsAt",
+        "expiresAt",
+        "monthlyTrafficBytes",
+        "source",
+        "status",
+        "targets",
+        "errorCode",
+        "usedTrafficBytes"
+      ],
+      "additionalProperties": false
+    },
+    "planCycleSchema": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "enum": [
+            "month",
+            "year"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      },
+      "required": [
+        "unit",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "planPriceSchema": {
+      "type": "object",
+      "properties": {
+        "amountMinor": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,11})$"
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "CNY",
+            "USD"
+          ]
+        }
+      },
+      "required": [
+        "amountMinor",
+        "currency"
+      ],
+      "additionalProperties": false
+    },
+    "planStatusSchema": {
+      "type": "string",
+      "enum": [
+        "active",
+        "stopped",
+        "closed"
+      ]
+    },
+    "planTagSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "textEn": {
+          "default": "",
+          "type": "string",
+          "maxLength": 24
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "required": [
+        "text",
+        "textEn",
+        "color"
+      ],
+      "additionalProperties": false
+    },
+    "publicPlanSchema": {
+      "type": "object",
+      "properties": {
+        "seriesId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comparisonPlanId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20
+                },
+                "textEn": {
+                  "default": "",
+                  "type": "string",
+                  "maxLength": 24
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                }
+              },
+              "required": [
+                "text",
+                "textEn",
+                "color"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "textEn": {
+                "default": "",
+                "type": "string",
+                "maxLength": 24
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "icon": {
+                "type": "string",
+                "enum": [
+                  "shield-check",
+                  "shield",
+                  "lock",
+                  "key",
+                  "eye-off",
+                  "fingerprint",
+                  "badge-check",
+                  "circle-check",
+                  "zap",
+                  "gauge",
+                  "globe",
+                  "network",
+                  "wifi",
+                  "signal",
+                  "router",
+                  "server",
+                  "cloud",
+                  "map-pin",
+                  "earth",
+                  "route",
+                  "arrow-down-up",
+                  "download",
+                  "upload",
+                  "infinity",
+                  "monitor-play",
+                  "tv",
+                  "video",
+                  "music",
+                  "gamepad-2",
+                  "headphones",
+                  "laptop",
+                  "smartphone",
+                  "monitor",
+                  "tablet",
+                  "cpu",
+                  "hard-drive",
+                  "sparkles",
+                  "bot",
+                  "brain",
+                  "rocket",
+                  "star",
+                  "crown",
+                  "flame",
+                  "gift",
+                  "ticket",
+                  "credit-card",
+                  "clock",
+                  "headset"
+                ]
+              },
+              "followTagColor": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "text",
+              "textEn",
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "nameEn": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "descriptionEn": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "descriptionFormat": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "markdown"
+          ]
+        },
+        "planType": {
+          "type": "string",
+          "enum": [
+            "shared",
+            "dedicated"
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "amountMinor": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,11})$"
+                },
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "CNY",
+                    "USD"
+                  ]
+                }
+              },
+              "required": [
+                "amountMinor",
+                "currency"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cycles": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "month",
+                  "year"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 120
+              }
+            },
+            "required": [
+              "unit",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "subscriptionType": {
+          "default": "one-time",
+          "type": "string",
+          "enum": [
+            "one-time",
+            "subscription"
+          ]
+        },
+        "maxOnlineIps": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "monthlyTrafficBytes": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[1-9]\\d{0,18}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "cycles",
+        "subscriptionType",
+        "monthlyTrafficBytes",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "publicPlanSeriesSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "nameEn": {
+          "default": "",
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "nameEn"
+      ],
+      "additionalProperties": false
+    },
+    "subscriptionClientSchema": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "aurelix-macos",
+        "clash-verge-rev",
+        "happ",
+        "shadowrocket",
+        "surge",
+        "v2rayn",
+        "v2rayng"
+      ]
+    },
+    "subscriptionCredentialsSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rotatedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextRotationAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "token",
+        "rotatedAt",
+        "nextRotationAt"
+      ],
+      "additionalProperties": false
+    },
+    "subscriptionProtocolSchema": {
+      "type": "string",
+      "enum": [
+        "vless-hysteria2",
+        "prefer-vless",
+        "all",
+        "vless",
+        "vmess",
+        "trojan",
+        "hysteria2"
+      ]
+    },
+    "usageBytesSchema": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d{0,29})$"
+    },
+    "usageSummarySchema": {
+      "type": "object",
+      "properties": {
+        "rawUplinkBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,29})$"
+        },
+        "rawDownlinkBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,29})$"
+        },
+        "rawTotalBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,29})$"
+        },
+        "billedUplinkBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,29})$"
+        },
+        "billedDownlinkBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,29})$"
+        },
+        "billedTotalBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d{0,29})$"
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "period": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rawUplinkBytes",
+        "rawDownlinkBytes",
+        "rawTotalBytes",
+        "billedUplinkBytes",
+        "billedDownlinkBytes",
+        "billedTotalBytes",
+        "collectedAt",
+        "complete",
+        "stale",
+        "period"
+      ],
+      "additionalProperties": false
+    },
+    "websiteUserIdSchema": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{24}$"
+    }
+  },
+  "x-constants": {
+    "subscriptionClients": [
+      "auto",
+      "aurelix-macos",
+      "clash-verge-rev",
+      "happ",
+      "shadowrocket",
+      "surge",
+      "v2rayn",
+      "v2rayng"
+    ],
+    "subscriptionFormats": [
+      "aurelix-macos",
+      "clash-verge-rev",
+      "happ",
+      "shadowrocket",
+      "surge",
+      "v2rayn",
+      "v2rayng"
+    ],
+    "subscriptionProtocols": [
+      "vless-hysteria2",
+      "prefer-vless",
+      "all",
+      "vless",
+      "vmess",
+      "trojan",
+      "hysteria2"
+    ]
+  }
+}
