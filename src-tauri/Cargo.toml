@@ -7,7 +7,7 @@ edition.workspace = true
 tauri-build = "2"
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"

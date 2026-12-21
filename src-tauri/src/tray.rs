@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
+    image::Image,
     menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
@@ -18,6 +19,8 @@ use tauri::{
 
 const TRAY_ID: &str = "main";
 const MAX_QUICK_NODES: usize = 20;
+const APP_ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
 pub struct TrayLabels {
     labels: Mutex<BTreeMap<String, String>>,
@@ -73,9 +76,34 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID);
-    if let Some(icon) = app.default_window_icon().cloned() {
-        builder = builder.icon(icon);
+    if let Some(window) = app.get_webview_window("main") {
+        match Image::from_bytes(APP_ICON_PNG) {
+            Ok(icon) => {
+                if let Err(err) = window.set_icon(icon) {
+                    aurelix_shared::diag_warn!("tray", "failed to set main window icon: {err}");
+                }
+            }
+            Err(err) => aurelix_shared::diag_warn!("tray", "failed to decode app icon: {err}"),
+        }
+    }
+
+    let initial_menu = Menu::new(app)?;
+    let open_item = MenuItemBuilder::with_id("tray_open", "Aurelix").build(app)?;
+    initial_menu.append(&open_item)?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Aurelix")
+        .menu(&initial_menu);
+    match Image::from_bytes(TRAY_ICON_PNG) {
+        Ok(icon) => {
+            builder = builder.icon(icon);
+        }
+        Err(err) => {
+            aurelix_shared::diag_warn!("tray", "failed to decode tray icon: {err}");
+            if let Some(icon) = app.default_window_icon().cloned() {
+                builder = builder.icon(icon);
+            }
+        }
     }
     builder
         .show_menu_on_left_click(false)
@@ -93,6 +121,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             handle_menu_event(app.clone(), event.id().as_ref().to_owned());
         })
         .build(app)?;
+    aurelix_shared::diag_info!("tray", "tray icon initialized");
     Ok(())
 }
 
