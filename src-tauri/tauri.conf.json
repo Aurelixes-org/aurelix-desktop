@@ -59,7 +59,8 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY2QTBDRTQxNkQzNjQ2MjQKUldRa1JqWnRRYzZnWm9wUkY3bGZZWm1HNTVLVmVnM0xUMVRkQXdNMWRYZTN1OWQrQlhWc1NhdVAK",
       "endpoints": [
         "https://releases.aurelixes.com/desktop/latest.json"
-      ]
+      ],
+      "windows": { "installMode": "basicUi" }
     }
   }
 }

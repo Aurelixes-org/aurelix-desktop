@@ -16,6 +16,8 @@ mod platform;
 mod state;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
+#[cfg(any(windows, target_os = "linux"))]
+mod updater;
 
 #[cfg(any(windows, target_os = "linux"))]
 fn main() {
@@ -143,7 +145,6 @@ fn main() {
             // Automatic update check on startup (after 5s delay) and every 24h when auto_updates is enabled
             let update_handle = handle;
             tauri::async_runtime::spawn(async move {
-                use tauri_plugin_updater::UpdaterExt;
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let mut ticker = tokio::time::interval(Duration::from_secs(86_400));
                 loop {
@@ -156,23 +157,14 @@ fn main() {
                     if !enabled {
                         continue;
                     }
-                    match update_handle.updater() {
-                        Ok(updater) => match updater.check().await {
-                            Ok(Some(u)) => {
-                                diag_info!("updater", "auto-check found update version={}", u.version);
-                                let _ = update_handle.emit(
-                                    "update-available",
-                                    commands::UpdateInfo {
-                                        available: true,
-                                        version: Some(u.version),
-                                        notes: u.body,
-                                    },
-                                );
+                    match commands::check_update(update_handle.clone()).await {
+                        Ok(info) if info.available => {
+                            if let Err(error) = update_handle.emit("update-available", info) {
+                                diag_warn!("updater", "emit automatic update notice failed: {error}");
                             }
-                            Ok(None) => diag_info!("updater", "auto-check: already up to date"),
-                            Err(err) => diag_warn!("updater", "auto-check failed: {err}"),
-                        },
-                        Err(err) => diag_warn!("updater", "auto-check updater init failed: {err}"),
+                        }
+                        Ok(_) => diag_info!("updater", "auto-check: already up to date"),
+                        Err(err) => diag_warn!("updater", "auto-check failed: {err:?}"),
                     }
                 }
             });

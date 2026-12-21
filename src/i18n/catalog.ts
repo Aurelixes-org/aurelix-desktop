@@ -42,6 +42,8 @@ export const catalog = {
     updateDialogInstall: "Download & Install",
     updateDownloading: "Downloading update…",
     updateDownloadingFormat: "Downloading update… %d%",
+    updateDownloadingAmountFormat: "Downloading update… %@",
+    updatePreparing: "Preparing to install…",
     accountDisabledStatus: "Disabled",
     notAvailable: "—",
     loading: "Loading…",
@@ -321,6 +323,8 @@ export const catalog = {
     updateDialogInstall: "下载并安装",
     updateDownloading: "正在下载更新…",
     updateDownloadingFormat: "正在下载更新… %d%",
+    updateDownloadingAmountFormat: "正在下载更新… %@",
+    updatePreparing: "正在准备安装…",
     accountDisabledStatus: "已停用",
     notAvailable: "—",
     loading: "正在加载…",
@@ -591,6 +595,9 @@ const notices = {
     invalidURL: "地址格式无效：{url}",
     invalidConfigYAML: "订阅配置格式无效，请稍后重新同步。",
     proxySelectionFailed: "切换节点失败，请重试",
+    updateFailed: "更新失败，请重试",
+    updatePackageUnavailable: "暂无适用于当前安装方式的更新包",
+    updateInstallerUnavailable: "未找到可打开更新包的系统软件安装器",
     kernelUnavailable: "核心网络组件缺失或不可用，请重新安装 Aurelix。",
     kernelNotReady: "网络服务启动超时，请稍后重试。",
     systemProxyFailed: "系统代理设置失败：{detail}",
@@ -640,6 +647,9 @@ const notices = {
     invalidConfigYAML:
       "Subscription configuration is invalid. Please re-sync later.",
     proxySelectionFailed: "Could not switch nodes. Please try again",
+    updateFailed: "Could not update Aurelix. Please try again",
+    updatePackageUnavailable: "No update package is available for this installation type",
+    updateInstallerUnavailable: "No system installer is available for this update package",
     kernelUnavailable:
       "Core networking component is missing. Please reinstall Aurelix.",
     kernelNotReady:

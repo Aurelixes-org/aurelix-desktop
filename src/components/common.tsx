@@ -24,10 +24,10 @@ export function StatusIcon({running}:{running:boolean}){const Icon=running?Shiel
 export function statusLabel(s:DesktopState|null,side=false):Label{
  if(s?.tun)return "statusTunProtected";if(s?.systemProxy)return "statusProxyActive";if(s?.running)return "statusKernelReady";return side?"statusDisconnected":"overviewNotConnected"
 }
-export function Dialog({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
+export function Dialog({title,description,body,children,close}:{title:string;description?:string;body?:ReactNode;children:ReactNode;close:()=>void}){
  const ref=useRef<HTMLDialogElement>(null);const {t}=useCopy();
  useEffect(()=>{const d=ref.current;d?.showModal();return ()=>d?.close()},[]);
- return <dialog ref={ref} onCancel={e=>{e.preventDefault();close()}} aria-label={title}><header><h2>{title}</h2><button className="icon" aria-label={t.close} onClick={close}><X size={16}/></button></header>{description&&<p>{description}</p>}<footer>{children}</footer></dialog>
+ return <dialog ref={ref} onCancel={e=>{e.preventDefault();close()}} aria-label={title}><header><h2>{title}</h2><button className="icon" aria-label={t.close} onClick={close}><X size={16}/></button></header>{description&&<p>{description}</p>}{body}<footer>{children}</footer></dialog>
 }
 export function Banner(){
  const {locale,t}=useCopy(),error=useApp(s=>s.error),id=useApp(s=>s.banner);
@@ -39,20 +39,29 @@ export function Banner(){
  return <aside className={info?"info":""} role="alert">{info&&<Check size={16}/>}<span>{text}</span><button aria-label={t.close} className="icon" onClick={()=>useApp.setState({error:null})}><X size={16}/></button></aside>
 }
 export function UpdateDialog(){
- const {t}=useCopy(),update=useApp(s=>s.availableUpdate),progress=useApp(s=>s.updateProgress),action=useAction();
+ const {locale,t}=useCopy(),update=useApp(s=>s.availableUpdate),progress=useApp(s=>s.updateProgress),action=useAction();
+ const [installError,setInstallError]=useState<unknown>(null);
  if(!update?.available)return null;
  const version=update.version?(update.version.startsWith("v")?update.version:`v${update.version}`):"";
  const baseMessage=fmt(t.updateDialogMessageFormat,version);
  const description=update.notes?`${baseMessage}\n\n${update.notes}`:baseMessage;
- const percent=progress&&progress.total&&progress.total>0?Math.min(100,Math.round((progress.downloaded/progress.total)*100)):null;
- const close=()=>{if(!action.busy)useApp.setState({availableUpdate:null,updateProgress:null})};
- return <Dialog title={t.updateDialogTitle} description={description} close={close}>
+ const percent=progress&&progress.total&&progress.total>0?Math.min(100,Math.floor((progress.downloaded/progress.total)*100)):null;
+ const close=()=>{if(!action.busy){setInstallError(null);useApp.setState({availableUpdate:null,updateProgress:null})}};
+ const progressText=percent===100?t.updatePreparing:percent!==null?fmt(t.updateDownloadingFormat,percent):progress?fmt(t.updateDownloadingAmountFormat,bytes(progress.downloaded,locale)):t.updateDownloading;
+ const status=<>
+  {action.busy&&<progress aria-label={progressText} value={percent??undefined} max={100}/>}
+  {installError!=null&&<p role="alert">{notice(locale,installError)}</p>}
+ </>;
+ return <Dialog title={t.updateDialogTitle} description={description} body={status} close={close}>
   <button type="button" disabled={action.busy} onClick={close}>{t.updateDialogLater}</button>
   <button type="button" className="primary" disabled={action.busy} onClick={()=>void action.run(async()=>{
+   setInstallError(null);
    useApp.setState({updateProgress:null});
-   await command("install_update");
-   useApp.setState({availableUpdate:null,updateProgress:null});
-  })}>{action.busy&&<Spinner/>}{action.busy?(percent!==null?fmt(t.updateDownloadingFormat,percent):t.updateDownloading):t.updateDialogInstall}</button>
+   try{
+    await command("install_update");
+    useApp.setState({availableUpdate:null,updateProgress:null});
+   }catch(error){setInstallError(error)}
+  })}>{action.busy&&<Spinner/>}{action.busy?progressText:t.updateDialogInstall}</button>
  </Dialog>
 }
 export function Upgrade(){const active=useApp(s=>s.upgrade),{t}=useCopy();return active?<div className="upgrade" role="status">{t.updateRequiredPrefix}</div>:null}

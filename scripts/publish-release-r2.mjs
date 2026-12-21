@@ -96,6 +96,11 @@ export function detectUpdaterPlatform(filename) {
     if (isArm) return "linux-aarch64";
     if (isX64) return "linux-x86_64";
   }
+  if (lower.endsWith(".deb") || lower.endsWith(".rpm")) {
+    const format = lower.slice(-3);
+    if (isArm) return `linux-aarch64-${format}`;
+    if (isX64) return `linux-x86_64-${format}`;
+  }
   if (lower.endsWith("-setup.exe") || lower.endsWith(".msi")) {
     if (isArm) return "windows-aarch64";
     if (isX64) return "windows-x86_64";
@@ -128,14 +133,16 @@ export function buildLatestManifest({
     if (!sig) continue;
     const platform = detectUpdaterPlatform(file.name);
     if (!platform) continue;
-    // Prefer NSIS -setup.exe over .msi if both exist for Windows updater
-    if (platforms[platform] && file.name.toLowerCase().endsWith(".msi")) {
-      continue;
-    }
-    platforms[platform] = {
+    const entry = {
       signature: sig,
       url: `${base}/${cleanPrefix}/v${cleanVersion}/${encodeRfc3986(file.name)}`,
     };
+    const isMsi = file.name.toLowerCase().endsWith(".msi");
+    if (platform.startsWith("windows-")) {
+      platforms[`${platform}-${isMsi ? "msi" : "nsis"}`] = entry;
+    }
+    // Keep the original OS/arch entries for clients that predate package-specific updates.
+    if (!isMsi || !platforms[platform]) platforms[platform] = entry;
   }
 
   return {
@@ -144,6 +151,14 @@ export function buildLatestManifest({
     pub_date: pubDate || new Date().toISOString(),
     platforms,
   };
+}
+
+function validateReleasePlatforms(manifest) {
+  for (const arch of ["x86_64", "aarch64"]) {
+    for (const target of [`linux-${arch}`, `linux-${arch}-deb`, `linux-${arch}-rpm`, `windows-${arch}-nsis`, `windows-${arch}-msi`]) {
+      if (!manifest.platforms[target]) throw new Error(`Missing signed updater package for ${target}`);
+    }
+  }
 }
 
 class R2Client {
@@ -338,6 +353,10 @@ function runSelfTest() {
       { name: "Aurelix_0.2.0_amd64.AppImage.sig", signature: "SIG_LINUX_X64\n" },
       { name: "Aurelix_0.2.0_aarch64.AppImage", signature: "" },
       { name: "Aurelix_0.2.0_aarch64.AppImage.sig", signature: "SIG_LINUX_ARM64" },
+      ...["Aurelix_0.2.0_amd64.deb", "Aurelix_0.2.0_arm64.deb", "Aurelix-0.2.0-1.x86_64.rpm", "Aurelix-0.2.0-1.aarch64.rpm", "Aurelix_0.2.0_x64_en-US.msi", "Aurelix_0.2.0_arm64_en-US.msi"].flatMap(name => [
+        { name, signature: "" },
+        { name: `${name}.sig`, signature: `SIG_${name}` },
+      ]),
       { name: "Aurelix_0.2.0_x64-setup.exe", signature: "" },
       { name: "Aurelix_0.2.0_x64-setup.exe.sig", signature: "SIG_WIN_X64" },
       { name: "Aurelix_0.2.0_arm64-setup.exe", signature: "" },
@@ -352,6 +371,13 @@ function runSelfTest() {
   assert.equal(manifest.platforms["linux-aarch64"].signature, "SIG_LINUX_ARM64");
   assert.equal(manifest.platforms["windows-x86_64"].signature, "SIG_WIN_X64");
   assert.equal(manifest.platforms["windows-aarch64"].signature, "SIG_WIN_ARM64");
+  assert.equal(manifest.platforms["linux-x86_64-deb"].signature, "SIG_Aurelix_0.2.0_amd64.deb");
+  assert.match(manifest.platforms["linux-aarch64-rpm"].url, /Aurelix-0\.2\.0-1\.aarch64\.rpm$/);
+  assert.match(manifest.platforms["windows-x86_64-msi"].url, /Aurelix_0\.2\.0_x64_en-US\.msi$/);
+  assert.equal(manifest.platforms["windows-x86_64-nsis"].signature, "SIG_WIN_X64");
+  validateReleasePlatforms(manifest);
+  delete manifest.platforms["linux-aarch64-deb"];
+  assert.throws(() => validateReleasePlatforms(manifest), /Missing signed updater package for linux-aarch64-deb/);
   console.log("[publish-release-r2] Self-test passed.");
 }
 
@@ -399,6 +425,14 @@ async function main() {
 
   const r2 = new R2Client({ accountId, bucket, accessKeyId, secretAccessKey });
   const versionDir = `${prefix.replace(/^\/+|\/+$/g, "")}/v${cleanVersion}`;
+  const manifest = buildLatestManifest({
+    version: cleanVersion,
+    notes,
+    publicBaseUrl,
+    prefix,
+    files,
+  });
+  validateReleasePlatforms(manifest);
 
   for (const file of files) {
     const key = `${versionDir}/${file.name}`;
@@ -412,13 +446,6 @@ async function main() {
     );
   }
 
-  const manifest = buildLatestManifest({
-    version: cleanVersion,
-    notes,
-    publicBaseUrl,
-    prefix,
-    files,
-  });
   const latestKey = `${prefix.replace(/^\/+|\/+$/g, "")}/latest.json`;
   const manifestBuf = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   console.log(

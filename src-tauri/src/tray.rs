@@ -503,36 +503,13 @@ fn handle_menu_event(app: AppHandle, id: String) {
         "tray_check_updates" => {
             show_main_window(&app);
             tauri::async_runtime::spawn(async move {
-                use tauri_plugin_updater::UpdaterExt;
-                match app.updater() {
-                    Ok(updater) => match updater.check().await {
-                        Ok(None) => {
-                            let _ = app.emit("notice", serde_json::json!({"kind": "upToDate"}));
-                        }
-                        Err(err) => {
-                            aurelix_shared::diag_error!("tray", "update check failed: {err}");
-                            let _ = app.emit(
-                                "notice",
-                                aurelix_shared::AppNotice::NetworkError {
-                                    detail: String::new(),
-                                },
-                            );
-                        }
-                        Ok(Some(u)) => {
-                            aurelix_shared::diag_info!("tray", "update available version={}", u.version);
-                            let _ = app.emit(
-                                "update-available",
-                                crate::commands::UpdateInfo {
-                                    available: true,
-                                    version: Some(u.version),
-                                    notes: u.body,
-                                },
-                            );
-                        }
-                    },
-                    Err(err) => {
-                        aurelix_shared::diag_error!("tray", "updater init failed: {err}");
-                    }
+                let emitted = match crate::commands::check_update(app.clone()).await {
+                    Ok(info) if info.available => app.emit("update-available", info),
+                    Ok(_) => app.emit("notice", serde_json::json!({"kind": "upToDate"})),
+                    Err(error) => app.emit("notice", error),
+                };
+                if let Err(error) = emitted {
+                    aurelix_shared::diag_error!("tray", "emit update check result failed: {error}");
                 }
             });
         }

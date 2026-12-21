@@ -51,6 +51,9 @@ pub enum AppNotice {
     },
     InvalidConfigYAML,
     ProxySelectionFailed,
+    UpdateFailed,
+    UpdatePackageUnavailable,
+    UpdateInstallerUnavailable,
     KernelUnavailable,
     KernelNotReady,
     SystemProxyFailed {

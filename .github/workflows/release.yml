@@ -190,8 +190,16 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # Tauri expects the base64 signing key on a single line.
-          TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\r\n')"
+          export TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\r\n')"
           npx tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            version=$(node -p 'require("./package.json").version')
+            bundle_dir="target/${{ matrix.target }}/release/bundle"
+            for package in "$bundle_dir"/deb/*.deb "$bundle_dir"/rpm/*.rpm; do
+              [[ -f "$package" ]] || { echo "Missing package: $package" >&2; exit 1; }
+              npx tauri signer sign --app-version "$version" "$package"
+            done
+          fi
 
       - name: Collect release artifacts
         shell: bash
@@ -199,7 +207,8 @@ jobs:
           mkdir -p out-artifacts
           BUNDLE_DIR="target/${{ matrix.target }}/release/bundle"
           find "$BUNDLE_DIR" -maxdepth 3 -type f \( \
-            -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.AppImage.sig" \
+            -name "*.deb" -o -name "*.deb.sig" -o -name "*.rpm" -o -name "*.rpm.sig" \
+            -o -name "*.AppImage" -o -name "*.AppImage.sig" \
             -o -name "*-setup.exe" -o -name "*-setup.exe.sig" \
             -o -name "*.msi" -o -name "*.msi.sig" \
           \) -exec cp {} out-artifacts/ \;

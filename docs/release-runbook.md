@@ -21,10 +21,10 @@ Standard operating procedure for building, signing, publishing, and rolling back
 
 | Target | Runner | Installers | Updater Artifact |
 |---|---|---|---|
-| `linux-x86_64` | `ubuntu-22.04` | `.deb`, `.rpm`, `.AppImage` | `.AppImage` + `.AppImage.sig` |
-| `linux-aarch64` | `ubuntu-22.04-arm` | `.deb`, `.rpm`, `.AppImage` | `.AppImage` + `.AppImage.sig` |
-| `windows-x86_64` | `windows-latest` | NSIS `*-setup.exe`, `.msi` | `*-setup.exe` + `*-setup.exe.sig` |
-| `windows-aarch64` | `windows-11-arm` | NSIS `*-setup.exe`, `.msi` | `*-setup.exe` + `*-setup.exe.sig` |
+| `linux-x86_64` | `ubuntu-22.04` | `.deb`, `.rpm`, `.AppImage` | All three packages and their `.sig` files |
+| `linux-aarch64` | `ubuntu-22.04-arm` | `.deb`, `.rpm`, `.AppImage` | All three packages and their `.sig` files |
+| `windows-x86_64` | `windows-latest` | NSIS `*-setup.exe`, `.msi` | Both installers and their `.sig` files |
+| `windows-aarch64` | `windows-11-arm` | NSIS `*-setup.exe`, `.msi` | Both installers and their `.sig` files |
 
 Every bundle automatically includes:
 - `aurelix-core` / `aurelix-core.exe` — Official unmodified Mihomo `v1.19.35` fetched & SHA-256 verified by `scripts/fetch-mihomo.sh`.
@@ -112,8 +112,8 @@ git checkout main
    ```bash
    curl -fsSL https://releases.aurelixes.com/desktop/latest.json
    ```
-   Confirm `version` matches and all 4 platforms (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `windows-aarch64`) have valid `url` and `signature`.
-3. Spot-check downloading one Linux installer and one Windows installer from R2, and verify in-app **Settings → Check for Updates** detects the new version.
+   Confirm `version` matches and that each architecture (`x86_64`, `aarch64`) has entries for Linux AppImage (`linux-<arch>`), Debian (`linux-<arch>-deb`), RPM (`linux-<arch>-rpm`), Windows NSIS (`windows-<arch>-nsis`), and Windows MSI (`windows-<arch>-msi`). Each entry needs a valid `url` and `signature`. The original Windows keys (`windows-<arch>`) continue to serve NSIS to older clients.
+3. From the previous supported client, use **Settings → Check for Updates**. Verify that Linux `.deb` and `.rpm` and Windows NSIS and MSI show in-app progress, verify the package, restore network settings, and open the appropriate installer for confirmation. Verify that Linux AppImage updates in place and relaunches. With a failed download or signature verification, confirm the client keeps its connection and displays an error.
 
 ---
 

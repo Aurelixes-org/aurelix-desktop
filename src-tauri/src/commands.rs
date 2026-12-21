@@ -16,7 +16,6 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_shell::ShellExt;
-use tauri_plugin_updater::UpdaterExt;
 use uuid::Uuid;
 
 #[derive(Clone, Serialize)]
@@ -299,19 +298,7 @@ pub fn autostart(app: AppHandle, enabled: Option<bool>) -> Result<bool, AppNotic
 
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
-    let updater = app.updater().map_err(|e| {
-        diag_error!("updater", "failed to initialize updater: {e}");
-        AppNotice::NetworkError {
-            detail: String::new(),
-        }
-    })?;
-    let update = updater.check().await.map_err(|e| {
-        diag_error!("updater", "update check failed: {e}");
-        AppNotice::NetworkError {
-            detail: String::new(),
-        }
-    })?;
-    Ok(match update {
+    Ok(match crate::updater::check(&app).await? {
         Some(u) => {
             diag_info!("updater", "update available version={}", u.version);
             UpdateInfo {
@@ -332,78 +319,8 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
 }
 
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> Result<(), AppNotice> {
-    use tauri::Emitter;
-    diag_info!("updater", "starting update download and installation");
-    let updater = app.updater().map_err(|e| {
-        diag_error!("updater", "failed to initialize updater: {e}");
-        AppNotice::NetworkError {
-            detail: String::new(),
-        }
-    })?;
-    let Some(update) = updater.check().await.map_err(|e| {
-        diag_error!("updater", "re-check before install failed: {e}");
-        AppNotice::NetworkError {
-            detail: String::new(),
-        }
-    })?
-    else {
-        diag_info!("updater", "no update available during install_update");
-        return Ok(());
-    };
-
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("APPIMAGE").is_none() {
-        let arch = match std::env::consts::ARCH {
-            "aarch64" => "arm64",
-            _ => "amd64",
-        };
-        let ver = update.version.trim_start_matches('v');
-        let url = format!(
-            "https://releases.aurelixes.com/desktop/v{ver}/Aurelix_{ver}_{arch}.deb"
-        );
-        diag_info!(
-            "updater",
-            "non-AppImage Linux install detected; opening package download URL: {url}"
-        );
-        #[allow(deprecated)]
-        app.shell().open(&url, None).map_err(|e| {
-            diag_error!("updater", "failed to open download URL {url}: {e}");
-            AppNotice::NetworkError {
-                detail: String::new(),
-            }
-        })?;
-        return Ok(());
-    }
-
-    let progress_app = app.clone();
-    let mut downloaded: usize = 0;
-    let cleanup_app = app.clone();
-    update
-        .download_and_install(
-            move |chunk_len, content_len| {
-                downloaded = downloaded.saturating_add(chunk_len);
-                let _ = progress_app.emit(
-                    "update-progress",
-                    serde_json::json!({ "downloaded": downloaded, "total": content_len }),
-                );
-            },
-            move || {
-                diag_info!("updater", "download complete; running exit cleanup before install");
-                exit_cleanup::run(&cleanup_app);
-            },
-        )
-        .await
-        .map_err(|e| {
-            diag_error!("updater", "download_and_install failed: {e}");
-            AppNotice::NetworkError {
-                detail: String::new(),
-            }
-        })?;
-
-    diag_info!("updater", "update installed successfully; restarting app");
-    exit_cleanup::run(&app);
-    app.restart();
+pub async fn install_update(app: AppHandle, controller: State<'_, AppController>) -> Result<(), AppNotice> {
+    crate::updater::install(&app, &controller).await
 }
 
 #[tauri::command]
