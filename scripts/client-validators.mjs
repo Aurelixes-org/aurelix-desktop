@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import standalone from "ajv/dist/standalone/index.js";
@@ -13,6 +13,7 @@ const code = standalone.default(
   ajv,
   Object.fromEntries(schemas.map((key) => [key, key])),
 );
+mkdirSync(new URL("../src/contracts/", import.meta.url), { recursive: true });
 writeFileSync(
   new URL("../src/contracts/validators.js", import.meta.url),
   code
@@ -66,6 +67,7 @@ const declarations = schemas.map((key, index) => {
   const name = ["Account", "DeviceList"][index];
   return `export type ${name} = ${ts(bundle.$defs[key])};\nexport function ${key}(value:unknown): value is ${name};`;
 });
+mkdirSync(new URL("../src/contracts/", import.meta.url), { recursive: true });
 writeFileSync(
   new URL("../src/contracts/validators.d.ts", import.meta.url),
   declarations.join("\n") + "\n",
