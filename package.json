@@ -8,6 +8,9 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
+    "reset": "node scripts/reset.mjs",
+    "reset:linux": "bash scripts/reset-linux.sh",
+    "reset:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reset-windows.ps1",
     "predev": "node scripts/client-validators.mjs",
     "prebuild": "node scripts/client-validators.mjs",
     "pretypecheck": "node scripts/client-validators.mjs"
