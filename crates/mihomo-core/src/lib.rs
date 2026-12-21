@@ -1,0 +1,151 @@
+use aurelix_shared::{AppNotice, ProxyMode};
+use serde::{Deserialize, Serialize};
+use serde_yaml::{Mapping, Value};
+
+pub struct MihomoConfigBuilder<'a> {
+    pub port: u16,
+    pub allow_lan: bool,
+    pub mode: ProxyMode,
+    pub log_level: &'a str,
+    pub controller: LocalController<'a>,
+    pub tun: bool,
+}
+pub enum LocalController<'a> {
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    Unix(&'a unix_controller::UnixController),
+    Pipe(&'a str),
+}
+
+fn profile(source: &str) -> Result<Mapping, AppNotice> {
+    if source.trim_start().starts_with('<') {
+        return Err(AppNotice::InvalidConfigYAML);
+    }
+    let map: Mapping = serde_yaml::from_str(source).map_err(|_| AppNotice::InvalidConfigYAML)?;
+    if map.is_empty() {
+        return Err(AppNotice::InvalidConfigYAML);
+    }
+    Ok(map)
+}
+impl MihomoConfigBuilder<'_> {
+    pub fn build(&self, source: &str) -> Result<String, AppNotice> {
+        let mut map = profile(source)?;
+        for key in [
+            "external-controller",
+            "external-controller-tls",
+            "external-controller-unix",
+            "external-controller-pipe",
+        ] {
+            map.remove(key);
+        }
+        let (key, address) = match self.controller {
+            #[cfg(any(target_os = "linux", all(unix, test)))]
+            LocalController::Unix(socket) => (
+                "external-controller-unix",
+                socket.path().to_str().ok_or(AppNotice::KernelUnavailable)?,
+            ),
+            LocalController::Pipe(path) => ("external-controller-pipe", path),
+        };
+        map.insert(key.into(), address.into());
+        map.insert("mixed-port".into(), self.port.into());
+        map.insert("allow-lan".into(), self.allow_lan.into());
+        map.insert(
+            "mode".into(),
+            serde_yaml::to_value(self.mode).map_err(|_| AppNotice::InvalidConfigYAML)?,
+        );
+        map.insert("log-level".into(), self.log_level.into());
+        let tun = if self.tun {
+            "{enable: true, stack: system, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: ['any:53', 'tcp://any:53']}"
+        } else {
+            "{enable: false}"
+        };
+        map.insert(
+            "tun".into(),
+            serde_yaml::from_str(tun).map_err(|_| AppNotice::InvalidConfigYAML)?,
+        );
+        if self.tun
+            && map
+                .get("dns")
+                .and_then(|v| v.get("enable"))
+                .and_then(Value::as_bool)
+                != Some(true)
+        {
+            let dns = "{enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: [223.5.5.5, 119.29.29.29], nameserver: ['https://dns.alidns.com/dns-query']}";
+            map.insert(
+                "dns".into(),
+                serde_yaml::from_str(dns).map_err(|_| AppNotice::InvalidConfigYAML)?,
+            );
+        }
+        serde_yaml::to_string(&map).map_err(|_| AppNotice::InvalidConfigYAML)
+    }
+}
+#[derive(Deserialize, Serialize)]
+pub struct Node {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub protocol: String,
+    pub server: String,
+    pub port: u16,
+}
+#[derive(Deserialize, Serialize)]
+pub struct Group {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub proxies: Vec<String>,
+}
+#[derive(Deserialize, Serialize)]
+pub struct MihomoYAMLProxyParser {
+    #[serde(default)]
+    pub proxies: Vec<Node>,
+    #[serde(rename = "proxy-groups", default)]
+    pub groups: Vec<Group>,
+}
+impl MihomoYAMLProxyParser {
+    pub fn parse(source: &str) -> Result<Self, AppNotice> {
+        serde_yaml::from_value(Value::Mapping(profile(source)?))
+            .map_err(|_| AppNotice::InvalidConfigYAML)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn override_controller_and_dns() {
+        let builder = MihomoConfigBuilder {
+            port: 7890,
+            allow_lan: false,
+            mode: ProxyMode::Rule,
+            log_level: "info",
+            controller: LocalController::Pipe(r"\\.\pipe\test"),
+            tun: true,
+        };
+        let yaml = builder.build("external-controller: 0.0.0.0:9090").unwrap();
+        let config: Value = serde_yaml::from_str(&yaml).unwrap();
+        assert!(config.get("external-controller").is_none());
+        assert_eq!(config["tun"]["dns-hijack"][1], "tcp://any:53");
+        assert_eq!(config["dns"]["enable"].as_bool(), Some(true));
+    }
+    #[test]
+    fn offline_profile() {
+        let data=MihomoYAMLProxyParser::parse("proxies: [{name: HK, type: trojan, server: example.org, port: 443}]\nproxy-groups: [{name: Auto, type: select, proxies: [HK]}]").unwrap();
+        assert_eq!(data.proxies[0].port, 443);
+        assert_eq!(data.groups[0].proxies, ["HK"]);
+        for input in ["", "<html>Error</html>", "[]"] {
+            assert!(MihomoYAMLProxyParser::parse(input).is_err());
+        }
+    }
+}
+pub mod client;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod latency;
+pub mod process;
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub mod unix_controller;
+
+#[cfg(any(windows, target_os = "linux", test))]
+mod quic_probe;
+
+#[cfg(windows)]
+pub mod windows_identity;

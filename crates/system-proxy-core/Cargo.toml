@@ -1,0 +1,15 @@
+[package]
+name = "system-proxy-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+fs2 = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = {version="0.61",features=["Win32_Networking_WinInet"]}
+uuid = "1"

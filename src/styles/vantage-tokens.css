@@ -1,0 +1,90 @@
+/* Hallmark · theme: Vantage (by request) · mode: dark · v2.0.0 */
+:root {
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+  --font-body: 'Geologica', 'Noto Sans SC', sans-serif;
+  --font-display: var(--font-body);
+  --font-code: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --gateway-background: #000000;
+  --gateway-ambient: #ffffff18;
+  --gateway-ink: #ededed;
+  --gateway-muted: #aaaaaa;
+  --gateway-data-lit: #d0f39b;
+  --gateway-data-muted: #a4aaa0;
+  --gateway-light-rgb: 194, 239, 116;
+  --gateway-white-rgb: 255, 255, 255;
+  --qr-background: #ffffff;
+  --qr-foreground: #000000;
+  --preview-backdrop: #00000099;
+  --syntax-key: #94c5f5;
+  --syntax-string: #b9d995;
+  --syntax-number: #edbd85;
+  --portal-container: 1320px;
+  --portal-gutter: clamp(20px, 4vw, 64px);
+  --color-paper: #000000;
+  --color-paper-2: #0a0a0a;
+  --color-paper-3: #161616;
+  --color-ink: #ededed;
+  --color-ink-2: #bdbdbd;
+  --color-muted: #9b9b9b;
+  --color-rule: #262626;
+  --color-rule-2: #626262;
+  --color-accent: #c2ef74;
+  --color-accent-hi: #d1f59a;
+  --color-accent-ink: #1c3012;
+  --button-reveal-background: #161616;
+  --button-reveal-foreground: #ededed;
+  --button-reveal-border: #3a3a3a;
+  --button-hover-background: #ededed;
+  --button-hover-foreground: #141414;
+  --button-pressed-background: #d4d4d4;
+  --button-focus: #ededed;
+  --color-focus: #c2ef74;
+  --point-lo: #303030;
+  --point-mid: #858585;
+  --point-hi: #dfdfdf;
+  --order-status-danger-background: #2d0c10;
+  --order-status-danger-foreground: #ff858d;
+  --order-status-warning-background: #2b2005;
+  --order-status-warning-foreground: #efc35b;
+  --order-status-success-background: #001c12;
+  --order-status-success-foreground: #2bd99c;
+  --order-status-info-background: #001b33;
+  --order-status-info-foreground: #64b5ff;
+  --color-error: #ffaaa8;
+  --color-success: #9ad5ad;
+  --color-clear: transparent;
+  --client-icon-background: #ffffff;
+  --auth-backdrop: #040506;
+  --auth-surface: #0a0b0d;
+  --auth-surface-border: #ffffff21;
+  --auth-surface-highlight: #ffffff1a;
+  --auth-surface-shadow: #0000009e;
+  --auth-input-background: #08090ac7;
+  --auth-input-hover: #141618e0;
+  --auth-horizon-white: #ffffff;
+  --auth-horizon-cool: #b4d2eb;
+  --auth-horizon-node: #d0f39b;
+  --radius-card: 4px;
+  --radius-panel: 14px;
+  --radius-pill: 999px;
+  --dur-short: 160ms;
+  --display-weight: 300;
+}
+
+.account-center-root,
+.ac-drawer,
+.subscription-configuration {
+  --ac-canvas: #050506;
+  --ac-surface-2: #141518;
+  --ac-border-strong: #32353e;
+  --ac-radius-md: 10px;
+}

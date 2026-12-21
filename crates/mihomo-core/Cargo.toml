@@ -1,0 +1,25 @@
+[package]
+name = "mihomo-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurelix-shared.workspace = true
+serde_yaml = "0.9"
+serde.workspace = true
+tokio = { version = "1", features = ["net","time","io-util","rt","sync","macros"] }
+tokio-tungstenite = "0.28"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client","http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+bytes = "1"
+serde_json.workspace = true
+tempfile = "3"
+sysinfo = "0.33"
+socket2 = { version="0.6", features=["all"] }
+hickory-proto = {version="0.24",default-features=false}
+rand = "0.8"
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Networking_WinSock","Win32_Security_Authorization","Win32_System_Threading"]}

@@ -72,9 +72,10 @@ aurelix-desktop/
 - **Kernel**: Official unmodified **Mihomo `v1.19.35`**. Never fork or patch Mihomo.
 - **Transport (Zero Local TCP Port Conflicts)**:
   - **Linux**: `external-controller-unix` over Unix Domain Socket:
-    - User mode: `/tmp/aurelix-mihomo-<uid>.sock`
-    - Privileged TUN mode: `/run/aurelix-mihomo.sock`
+    - User mode: `/run/user/<uid>/aurelix/core.sock`
+    - Privileged TUN mode: `/run/aurelix-private/core.sock`
     - Always enforce path length `< 100` bytes (`sun_path` limit is 108 bytes on Linux).
+    - Require owner-only (0700) parent directories, owned by the session user or root respectively. The Helper mediates privileged controller access. Reject unsafe paths, including symlinks.
   - **Windows**: `external-controller-pipe` over Named Pipe:
     - User mode: `\\.\pipe\aurelix-mihomo-<sid>`
     - Privileged TUN mode: `\\.\pipe\aurelix-mihomo-tun`

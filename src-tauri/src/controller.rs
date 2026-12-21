@@ -1,0 +1,338 @@
+use crate::{
+    auth::Auth,
+    kernel::{self, Channel, Kernel},
+    platform,
+    state::{Changes, DesktopState, Favorite, Preferences},
+};
+use aurelix_service::{
+    api::AurelixApi,
+    policy::{Account, Device, DeviceList},
+    profile::{Profile,ProfileManager},
+    DeviceMetadata,
+};
+use aurelix_shared::AppNotice;
+use chrono::Utc;
+use helper_client::{PrivilegedHelperClient as Helper,Request};
+use mihomo_core::{client::MihomoClient,process::MihomoProcessManager,MihomoYAMLProxyParser};
+use serde_json::Value;
+use std::{collections::BTreeMap,fs,io,path::{Path,PathBuf},sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
+use tauri::{AppHandle,Emitter,Manager};
+use tokio::{sync::{Mutex,Semaphore},task::JoinHandle};
+use uuid::Uuid;
+
+pub struct AppController {
+    pub runtime:Mutex<Runtime>,
+    pub probes:Semaphore,
+    pub exiting:AtomicBool,
+    pub exit_ready:AtomicBool,
+}
+pub struct Runtime {
+    pub state:DesktopState,
+    pub dir:PathBuf,
+    process:MihomoProcessManager,
+    pub kernel:Option<Kernel>,
+    watch_connections:bool,
+    streams:Vec<JoinHandle<()>>,
+    connections:Option<JoinHandle<()>>,
+    pub authenticated:bool,
+    account_id:Option<String>,
+    last_focus:Option<Instant>,
+    pub quick_nodes:Vec<Favorite>,
+}
+impl AppController {
+    pub fn open(dir:PathBuf)->io::Result<Self>{
+        #[cfg(target_os="linux")]
+        {use std::os::unix::fs::DirBuilderExt;fs::DirBuilder::new().mode(0o700).recursive(true).create(&dir)?;}
+        #[cfg(windows)]
+        fs::create_dir_all(&dir)?;
+        let prefs=Preferences::load(&dir)?;
+        let process=MihomoProcessManager::new(dir.join("kernel.pid.json"));
+        Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,quick_nodes:Vec::new()}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
+    }
+    pub fn available(&self)->Result<(),AppNotice>{
+        if self.exiting.load(Ordering::Acquire){Err(AppNotice::KernelNotReady)}else{Ok(())}
+    }
+}
+impl Runtime {
+    pub fn publish(&self,app:&AppHandle){
+        let _=app.emit("state-changed",self.state.clone());
+        crate::tray::refresh(app,self);
+    }
+    pub async fn recover(&mut self,app:&AppHandle)->Result<(),AppNotice>{
+        let had_snapshot=self.dir.join("proxy_snapshot.json").exists();
+        let restore=platform::restore_proxy(&self.dir);
+        self.state.recovered_proxy=had_snapshot && restore.is_ok();
+        let process=if self.dir.join("kernel.pid.json").exists(){
+            (||->io::Result<()>{self.process.recover(&platform::sidecar()?,&self.dir.join("runtime.yaml").canonicalize()?)})()
+                .map_err(|_|AppNotice::KernelUnavailable)
+        }else{Ok(())};
+        let mut helper_result=Ok(());
+        if let Ok(status)=Helper::call(Request::Status).await{
+            self.state.helper_installed=true;
+            if status["running"].as_bool()==Some(true){helper_result=Helper::call(Request::StopMihomo).await.map(|_|());}
+        }
+        self.publish(app);
+        restore.and(process).and(helper_result)
+    }
+    fn profile_path(&self,id:Uuid)->PathBuf{self.dir.join(format!("profile-{id}.json"))}
+    pub fn profile(&self,id:Uuid)->Result<Profile,AppNotice>{
+        ProfileManager::load(&self.profile_path(id)).map_err(|_|AppNotice::InvalidConfigYAML)?.ok_or(AppNotice::SignInRequiredToSync)
+    }
+    fn cancel_streams(&mut self){
+        for stream in self.streams.drain(..){stream.abort()}
+        if let Some(task)=self.connections.take(){task.abort()}
+    }
+    fn listen(&mut self,app:&AppHandle){
+        self.cancel_streams();
+        if let Some(k)=&self.kernel{
+            for channel in [Channel::Traffic,Channel::Logs]{self.streams.push(kernel::subscribe(app,k,channel));}
+            if self.watch_connections{self.connections=Some(kernel::subscribe(app,k,Channel::Connections));}
+        }
+    }
+    pub fn watch(&mut self,app:&AppHandle,enabled:bool){
+        self.watch_connections=enabled;
+        if let Some(task)=self.connections.take(){task.abort()}
+        if let Some(k)=self.kernel.as_ref().filter(|_|enabled){self.connections=Some(kernel::subscribe(app,k,Channel::Connections));}
+    }
+    pub async fn stop(&mut self,app:&AppHandle)->Result<(),AppNotice>{
+        self.cancel_streams();
+        let proxy=platform::restore_proxy(&self.dir);
+        if proxy.is_ok(){self.state.system_proxy=false;}
+        let helper=if self.state.tun || self.state.helper_installed {
+            Helper::call(Request::StopMihomo).await.map(|_|())
+        }else{Ok(())};
+        if helper.is_ok(){self.state.tun=false;}
+        let process=self.process.stop().map_err(|_|AppNotice::KernelUnavailable);
+        if process.is_ok() && !self.state.tun{self.kernel=None;}
+        self.state.running=self.kernel.is_some();
+        let _=app.emit("traffic-tick",serde_json::json!({"up":0,"down":0}));
+        let _=app.emit("connections-tick",serde_json::json!({"connections":[],"uploadTotal":0,"downloadTotal":0}));
+        self.publish(app);
+        proxy.and(helper).and(process)
+    }
+
+    pub async fn handle_error(&mut self,app:&AppHandle,error:AppNotice)->AppNotice{
+        if matches!(error,AppNotice::TokenReuseDetected|AppNotice::SessionExpired){
+            self.authenticated=false;
+            if let Err(cleanup)=self.stop(app).await{let _=app.emit("notice",cleanup);}
+            let _=app.emit("session-ended",&error);
+        }
+        error
+    }
+
+    async fn eligible(&mut self,app:&AppHandle,id:Uuid)->Result<String,AppNotice>{
+        let auth=app.state::<Auth>();
+        let data=auth.session.account_summary().await?;
+        let summary:Account=decode(data)?;
+        let name=summary.eligible(id,Utc::now(),false)?.plan_name.clone();
+        let device=DeviceMetadata::local()?;
+        let bound=auth.session.bind_device(id,device.clone()).await?;
+        let row:Device=decode(bound["device"].clone())?;
+        if row.membership_id!=Some(id) || row.hwid!=device.hwid{return Err(AppNotice::PlanInactive)}
+        self.authenticated=true;
+        Ok(name)
+    }
+    pub async fn connect(&mut self,app:&AppHandle,id:Uuid,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
+        self.state.busy=true;self.publish(app);
+        let result=self.connect_inner(app,id,tun,system).await;
+        self.state.busy=false;
+        self.publish(app);
+        if let Err(e)=result{return Err(self.handle_error(app,e).await)}
+        Ok(())
+    }
+    async fn connect_inner(&mut self,app:&AppHandle,id:Uuid,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
+        let name=self.eligible(app,id).await?;
+        let auth=app.state::<Auth>();
+        ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
+        let profile=self.profile(id)?;
+        let mut next=self.state.prefs.clone();
+        if let Some(tun)=tun{next.preferred_tun=tun;}
+        if let Some(proxy)=system{next.preferred_system_proxy=proxy;}
+        if !next.preferred_system_proxy && !next.preferred_tun{next.preferred_system_proxy=true;}
+        next.active_plan_id=Some(id);
+        if next.preferred_tun && Helper::call(Request::Status).await.is_err(){return Err(AppNotice::TunHelperRequired)}
+        if self.state.running{self.stop(app).await?}
+        let start=self.start(app,&next,&profile.yaml).await;
+        if let Err(e)=start{
+            if let Err(cleanup)=self.stop(app).await{let _=app.emit("notice",cleanup);}
+            return Err(e)
+        }
+        if let Err(e)=next.save(&self.dir){self.stop(app).await?;return Err(e)}
+        self.state.prefs=next;
+        self.state.active_plan_name=Some(name);
+        self.update_quick_nodes(&profile.yaml);
+        Ok(())
+    }
+    fn update_quick_nodes(&mut self,source:&str){
+        self.quick_nodes=MihomoYAMLProxyParser::parse(source).ok().and_then(|p|p.groups.into_iter().find(|g|g.kind.eq_ignore_ascii_case("select")))
+            .map(|g|g.proxies.into_iter().map(|node|Favorite{group:g.name.clone(),node}).collect()).unwrap_or_default();
+    }
+    async fn start(&mut self,app:&AppHandle,prefs:&Preferences,profile:&str)->Result<(),AppNotice>{
+        if prefs.preferred_tun{
+            self.state.tun=true;self.state.helper_installed=true;
+            Helper::call(Request::StartMihomo(kernel::options(profile,prefs))).await?;
+            self.kernel=Some(Kernel::Helper);
+        }else{
+            let endpoint=platform::write_config(profile,prefs,&self.dir)?;
+            self.process.start(&platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?,&self.dir,&self.dir.join("runtime.yaml")).map_err(|_|AppNotice::KernelUnavailable)?;
+            self.kernel=Some(Kernel::User(endpoint.clone()));
+            MihomoClient{endpoint}.wait_ready().await?;
+        }
+        self.apply_selections(profile,prefs).await?;
+        if prefs.preferred_system_proxy{
+            platform::enable_proxy(&self.dir,prefs.port)?;self.state.system_proxy=true;
+        }
+        self.state.running=true;
+        self.listen(app);
+        Ok(())
+    }
+    async fn apply_selections(&self,profile:&str,prefs:&Preferences)->Result<(),AppNotice>{
+        let k=self.kernel.as_ref().ok_or(AppNotice::KernelUnavailable)?;
+        for choice in kernel::valid_selections(profile,prefs)?{k.select(&choice.group,&choice.node).await?;}
+        Ok(())
+    }
+    async fn reload(&mut self,app:&AppHandle,source:&str,prefs:&Preferences)->Result<(),AppNotice>{
+        let Some(k)=self.kernel.clone() else{return Ok(())};
+        self.cancel_streams();
+        let result=k.reload(source,prefs,&self.dir).await;
+        if let Err(e)=result{self.stop(app).await?;return Err(e)}
+        self.listen(app);
+        self.apply_selections(source,prefs).await
+    }
+    pub async fn preferences(&mut self,app:&AppHandle,changes:Changes)->Result<(),AppNotice>{
+        let previous=self.state.prefs.clone();let mut next=previous.clone();
+        changes.apply(&mut next)?;
+        let toggle=changes.tun.is_some() || changes.system_proxy.is_some();
+        if toggle && !self.state.running && (changes.tun==Some(true)||changes.system_proxy==Some(true)){
+            let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
+            return self.connect(app,id,Some(next.preferred_tun),Some(next.preferred_system_proxy)).await;
+        }
+        if self.state.running{
+            let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
+            if toggle && !next.preferred_tun && !next.preferred_system_proxy {self.stop(app).await?;}
+            else if next.preferred_tun!=self.state.tun || previous.port!=next.port{
+                let source=self.profile(id)?.yaml;
+                if next.preferred_tun && Helper::call(Request::Status).await.is_err(){return Err(AppNotice::TunHelperRequired)}
+                self.stop(app).await?;
+                if let Err(e)=self.start(app,&next,&source).await{self.stop(app).await?;return Err(e)}
+            }else{
+                if next.allow_lan!=previous.allow_lan || next.mode!=previous.mode || next.log_level!=previous.log_level{
+                    let source=self.profile(id)?.yaml;
+                    self.reload(app,&source,&next).await?;
+                }
+                if next.preferred_system_proxy!=self.state.system_proxy{
+                    if next.preferred_system_proxy{platform::enable_proxy(&self.dir,next.port)?;}else{platform::restore_proxy(&self.dir)?;}
+                    self.state.system_proxy=next.preferred_system_proxy;
+                }
+            }
+        }
+        self.state.prefs=next;self.publish(app);self.state.prefs.save(&self.dir)
+    }
+    pub async fn sync(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
+        let auth=app.state::<Auth>();
+        let mut plan_name=None;
+        if self.state.running && self.state.prefs.active_plan_id!=Some(id){plan_name=Some(self.eligible(app,id).await?);}
+        let changed=ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
+        let profile=self.profile(id)?;
+        if changed || self.state.prefs.active_plan_id!=Some(id){
+            self.reload(app,&profile.yaml,&self.state.prefs.clone()).await?;
+        }
+        self.update_quick_nodes(&profile.yaml);
+        self.state.prefs.active_plan_id=Some(id);
+        if plan_name.is_some(){self.state.active_plan_name=plan_name;}
+        self.state.prefs.save(&self.dir)?;
+        self.publish(app);Ok(())
+    }
+    pub async fn review(&mut self,app:&AppHandle)->Result<Value,AppNotice>{
+        let auth=app.state::<Auth>();
+        let value=match auth.session.account_summary().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
+        let account:Account=decode(value.clone())?;
+        let account_id=value["user"]["id"].as_str().map(str::to_owned);
+        if self.account_id.is_some() && account_id!=self.account_id{
+            self.stop(app).await?;self.forget_profiles()?;
+        }
+        self.account_id=account_id;
+        self.authenticated=true;
+        if let Some(id)=self.state.prefs.active_plan_id{
+            if self.state.running {
+                let policy=match account.eligible(id,Utc::now(),true){
+                    Ok(plan)=>{
+                        let raw=match auth.session.devices().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
+                        let devices:DeviceList=decode(raw)?;plan.check_device(&devices.devices)
+                    }
+                    Err(e)=>Err(e),
+                };
+                if let Err(error)=policy{
+                    let cleanup=self.stop(app).await;
+                    let _=app.emit("notice",&error);
+                    cleanup?;
+                }
+            }
+            let plan=account.memberships.iter().find(|p|p.membership_id==id);
+            self.state.active_plan_name=plan.map(|p|p.plan_name.clone());
+            if plan.is_none() && !self.state.running {self.state.prefs.active_plan_id=None; self.state.prefs.save(&self.dir)?;}
+        }
+        self.publish(app);
+        let _=app.emit("account-updated",&value);
+        Ok(value)
+    }
+    pub async fn unbind(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
+        let auth=app.state::<Auth>();
+        let devices:DeviceList=decode(auth.session.devices().await?)?;
+        if self.state.running && devices.devices.iter().any(|d|d.id==id && d.is_current && (d.membership_id.is_none() || d.membership_id==self.state.prefs.active_plan_id)){self.stop(app).await?;}
+        auth.session.unbind_device(id).await?;
+        self.review(app).await?;
+        Ok(())
+    }
+    pub async fn nodes(&self)->Result<Value,AppNotice>{
+        let Some(id)=self.state.prefs.active_plan_id else{return Ok(serde_json::json!({"proxies":[],"groups":[]}))};
+        let mut dto=serde_json::to_value(MihomoYAMLProxyParser::parse(&self.profile(id)?.yaml)?).map_err(|_|AppNotice::InvalidConfigYAML)?;
+        let mut groups=dto.as_object_mut().and_then(|m|m.remove("proxy-groups")).unwrap_or_else(||serde_json::json!([]));
+        if let Some(k)=&self.kernel{
+            let all=k.proxies().await?;
+            if let Some(groups)=groups.as_array_mut(){
+                for group in groups{
+                    let name=group["name"].as_str().unwrap_or_default().to_owned();
+                    if let Some(actual)=all["proxies"].get(name){
+                        group["now"]=actual["now"].clone();
+                        if actual["all"].is_array(){group["proxies"]=actual["all"].clone();}
+                    }
+                }
+            }
+        }
+        dto["groups"]=groups;Ok(dto)
+    }
+    pub async fn select(&mut self,app:&AppHandle,group:String,node:String)->Result<(),AppNotice>{
+        let id=self.state.prefs.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
+        let config=MihomoYAMLProxyParser::parse(&self.profile(id)?.yaml)?;
+        if !config.groups.iter().any(|g|g.name==group && g.kind.eq_ignore_ascii_case("select") && g.proxies.contains(&node)){
+            return Err(AppNotice::InvalidConfigYAML)
+        }
+        if let Some(k)=&self.kernel{k.select(&group,&node).await?;}
+        self.state.prefs.selected.insert(group,node);self.state.prefs.save(&self.dir)?;self.publish(app);Ok(())
+    }
+    pub fn favorite(&mut self,app:&AppHandle,group:String,node:String)->Result<(),AppNotice>{
+        let choice=Favorite{group,node};
+        let favorites=&mut self.state.prefs.favorites;
+        if favorites.contains(&choice){favorites.retain(|f|f!=&choice)}else{favorites.push(choice)}
+        self.state.prefs.save(&self.dir)?;self.publish(app);Ok(())
+    }
+    pub fn forget_profiles(&mut self)->Result<(),AppNotice>{
+        let clean=||->io::Result<()>{
+            for entry in fs::read_dir(&self.dir)?{
+                let entry=entry?;let filename=entry.file_name();
+                let Some(name)=filename.to_str()else{continue};
+                let profile=name.strip_prefix("profile-").and_then(|s|s.strip_suffix(".json")).and_then(|s|Uuid::parse_str(s).ok()).is_some();
+                if profile || name=="runtime.yaml"{fs::remove_file(entry.path())?;}
+            }Ok(())
+        };
+        clean().map_err(|_|AppNotice::KernelUnavailable)?;
+        self.state.prefs.active_plan_id=None;self.state.active_plan_name=None;self.state.prefs.selected.clear();self.state.prefs.favorites.clear();self.quick_nodes.clear();
+        self.state.prefs.save(&self.dir)
+    }
+    pub fn focus_due(&mut self)->bool{
+        if self.last_focus.is_some_and(|t|t.elapsed()<Duration::from_secs(15)){return false}
+        self.last_focus=Some(Instant::now());true
+    }
+}
+fn decode<T:serde::de::DeserializeOwned>(v:Value)->Result<T,AppNotice>{serde_json::from_value(v).map_err(|_|AppNotice::NetworkError{detail:String::new()})}

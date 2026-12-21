@@ -1,0 +1,39 @@
+import {useEffect,useRef,useState,type ReactNode} from "react";
+import {Check,Shield,ShieldCheck,X,LoaderCircle} from "lucide-react";
+import {catalog,notice,type Label} from "../i18n/catalog";
+import {bytes,useCopy} from "../i18n/format";
+import {preferences,report,useApp,useTraffic,type Mode,type DesktopState} from "../stores/desktop";
+
+export function useAction(){const [busy,setBusy]=useState(false),guard=useRef(false);return {busy,run:async(work:()=>Promise<unknown>)=>{if(guard.current)return;guard.current=true;setBusy(true);try{await work()}catch(e){report(e)}finally{guard.current=false;setBusy(false)}}}}
+export function Page({title,bar,children,className=""}:{title:Label;bar?:ReactNode;children:ReactNode;className?:string}){
+ const {t}=useCopy();return <section className={"page "+className}><header className="page-head"><h1>{t[title]}</h1>{bar}</header><div className="scroll"><div className="content">{children}</div></div></section>
+}
+export function Panel({children,className=""}:{children:ReactNode;className?:string}){return <section className={"panel "+className}>{children}</section>}
+export function Empty({title,detail,icon}:{title:string;detail:string;icon?:ReactNode}){return <div className="empty">{icon}<strong>{title}</strong><p>{detail}</p></div>}
+export function Segment<T extends string>({value,items,change,neutral=false,label}:{value:T;items:[T,string][];change:(v:T)=>void;neutral?:boolean;label:string}){
+ return <div className={"segments"+(neutral?" neutral":"")} role="group" aria-label={label}>{items.map(([v,text])=><button type="button" key={v} aria-pressed={value===v} onClick={()=>change(v)}>{text}</button>)}</div>
+}
+export function Modes(){const {t}=useCopy(),mode=useApp(s=>s.desktop?.mode??"rule");return <Segment<Mode> value={mode} label={t.menuRoutingModeFormat.replace(/[:：]?\s*%@/,"")} items={[["rule",t.proxyModeRule],["global",t.proxyModeGlobal],["direct",t.proxyModeDirect]]} change={mode=>{void preferences({mode}).catch(report)}}/>}
+export function Toggle({label,checked,disabled=false,change}:{label:string;checked:boolean;disabled?:boolean;change:()=>void}){return <button type="button" className="toggle" role="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={change}><span className="switch-track"><i/></span>{label}</button>}
+export function Rates(){const {locale}=useCopy(),{up,down}=useTraffic();return <span className="rates"><span>↓ {bytes(down,locale)}/s</span><span>↑ {bytes(up,locale)}/s</span></span>}
+export function StatusIcon({running}:{running:boolean}){const Icon=running?ShieldCheck:Shield;return <span className={"shield"+(running?" online":"")}><Icon size={24}/></span>}
+export function statusLabel(s:DesktopState|null,side=false):Label{
+ if(s?.tun)return "statusTunProtected";if(s?.systemProxy)return "statusProxyActive";if(s?.running)return "statusKernelReady";return side?"statusDisconnected":"overviewNotConnected"
+}
+export function Dialog({title,description,children,close}:{title:string;description?:string;children:ReactNode;close:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null);const {t}=useCopy();
+ useEffect(()=>{const d=ref.current;d?.showModal();return ()=>d?.close()},[]);
+ return <dialog ref={ref} onCancel={e=>{e.preventDefault();close()}} aria-label={title}><header><h2>{title}</h2><button className="icon" aria-label={t.close} onClick={close}><X size={16}/></button></header>{description&&<p>{description}</p>}<footer>{children}</footer></dialog>
+}
+export function Banner(){
+ const {locale,t}=useCopy(),error=useApp(s=>s.error),id=useApp(s=>s.banner);
+ useEffect(()=>{if(!error)return;const timer=window.setTimeout(()=>useApp.setState({error:null}),5000);return()=>clearTimeout(timer)},[error,id]);
+ if(!error)return null;
+ const kind=(error as {kind?:string}).kind;
+ const info=kind==="recovered"||kind==="upToDate";
+ const text=kind==="recovered"?t.recoveredProxyNotice:kind==="upToDate"?t.upToDate:notice(locale,error);
+ return <aside className={info?"info":""} role="alert">{info&&<Check size={16}/>}<span>{text}</span><button aria-label={t.close} className="icon" onClick={()=>useApp.setState({error:null})}><X size={16}/></button></aside>
+}
+export function Upgrade(){const active=useApp(s=>s.upgrade),{t}=useCopy();return active?<div className="upgrade" role="status">{t.updateRequiredPrefix}</div>:null}
+export function Spinner(){return <LoaderCircle className="spin" size={14} aria-hidden/>}
+export function modeText(locale:keyof typeof catalog,mode:Mode){return catalog[locale][({rule:"proxyModeRule",global:"proxyModeGlobal",direct:"proxyModeDirect"} as const)[mode]]}

@@ -1,0 +1,32 @@
+[package]
+name = "aurelix-service"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aurelix-shared.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest = {version="0.12",default-features=false,features=["rustls-tls","json","gzip"]}
+rand = "0.8"
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
+chrono = {version="0.4",features=["serde"]}
+uuid = {version="1",features=["serde","v4"]}
+tempfile = "3"
+mihomo-core={path="../mihomo-core"}
+http = "1"
+sysinfo = "0.33"
+hostname = "0.4"
+tokio = {version="1",features=["sync"]}
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+keyring = {version="3",features=["windows-native"]}
+[target.'cfg(target_os="linux")'.dependencies]
+keyring = {version="3",features=["sync-secret-service","crypto-rust"]}
+
+[dev-dependencies]
+keyring="3"
+tokio={version="1",features=["rt","macros","io-util","net"]}

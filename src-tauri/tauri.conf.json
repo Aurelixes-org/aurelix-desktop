@@ -1,0 +1,51 @@
+{
+  "productName": "Aurelix",
+  "version": "0.1.0",
+  "identifier": "link.aurelixes.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Aurelix",
+        "width": 1040,
+        "height": 720
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "externalBin": [
+      "binaries/mihomo"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "aurelix"
+        ]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ5MUJFMjVGRjE3MkMwOUQKUldTZHdITHhYK0liU2ZBd0ptVVRBaHVjdGpQek4veFM1M1dqVURSOW5mTzd5V2VuZllhLzN5MEsK",
+      "endpoints": [
+        "https://releases.aurelixes.com/desktop/latest.json"
+      ]
+    }
+  }
+}

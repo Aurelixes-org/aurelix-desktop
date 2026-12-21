@@ -1,0 +1,335 @@
+use crate::{
+    auth::Auth,
+    controller::AppController,
+    exit_cleanup,
+    state::{Changes, DesktopState},
+    tray,
+};
+use aurelix_service::api::AurelixApi;
+use aurelix_shared::AppNotice;
+use helper_client::HelperServiceManager;
+use mihomo_core::{latency::DirectNodeLatencyProber, MihomoYAMLProxyParser};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_shell::ShellExt;
+use tauri_plugin_updater::UpdaterExt;
+use uuid::Uuid;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub available: bool,
+    pub version: Option<String>,
+}
+
+#[tauri::command]
+pub async fn desktop_state(controller: State<'_, AppController>) -> Result<DesktopState, AppNotice> {
+    let runtime = controller.runtime.lock().await;
+    Ok(runtime.state.clone())
+}
+
+#[tauri::command]
+pub async fn account(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+) -> Result<Value, AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.review(&app).await
+}
+
+#[tauri::command]
+pub async fn devices(auth: State<'_, Auth>) -> Result<Value, AppNotice> {
+    auth.session.devices().await
+}
+
+#[tauri::command]
+pub async fn connect(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    id: Uuid,
+    tun: Option<bool>,
+    system_proxy: Option<bool>,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.connect(&app, id, tun, system_proxy).await
+}
+
+#[tauri::command]
+pub async fn disconnect(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.stop(&app).await
+}
+
+#[tauri::command]
+pub async fn set_preferences(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    changes: Changes,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.preferences(&app, changes).await
+}
+
+#[tauri::command]
+pub async fn sync_plan(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    id: Uuid,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.sync(&app, id).await
+}
+
+#[tauri::command]
+pub async fn unbind_device(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    id: Uuid,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.unbind(&app, id).await
+}
+
+#[tauri::command]
+pub async fn proxies(controller: State<'_, AppController>) -> Result<Value, AppNotice> {
+    let runtime = controller.runtime.lock().await;
+    runtime.nodes().await
+}
+
+#[tauri::command]
+pub async fn select_proxy(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    group: String,
+    node: String,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.select(&app, group, node).await
+}
+
+#[tauri::command]
+pub async fn toggle_favorite(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    group: String,
+    node: String,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.favorite(&app, group, node)
+}
+
+#[tauri::command]
+pub async fn probe(
+    controller: State<'_, AppController>,
+    node: String,
+) -> Result<u64, AppNotice> {
+    let target = {
+        let runtime = controller.runtime.lock().await;
+        let id = runtime
+            .state
+            .prefs
+            .active_plan_id
+            .ok_or(AppNotice::NoActivePlan)?;
+        let profile = runtime.profile(id)?;
+        let parsed = MihomoYAMLProxyParser::parse(&profile.yaml)?;
+        parsed
+            .proxies
+            .into_iter()
+            .find(|p| p.name == node)
+            .ok_or(AppNotice::InvalidConfigYAML)?
+    };
+
+    let _permit = controller
+        .probes
+        .acquire()
+        .await
+        .map_err(|_| AppNotice::KernelNotReady)?;
+
+    let duration = tokio::task::spawn_blocking(move || {
+        let prober = DirectNodeLatencyProber::discover()?;
+        prober.probe(&target.server, target.port, &target.protocol)
+    })
+    .await
+    .map_err(|_| AppNotice::NetworkError {
+        detail: String::new(),
+    })?
+    .map_err(|_| AppNotice::NetworkError {
+        detail: String::new(),
+    })?;
+
+    Ok(duration.as_millis() as u64)
+}
+
+#[tauri::command]
+pub async fn watch_connections(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    enabled: bool,
+) -> Result<(), AppNotice> {
+    let mut runtime = controller.runtime.lock().await;
+    runtime.watch(&app, enabled);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_connection(
+    controller: State<'_, AppController>,
+    id: Uuid,
+) -> Result<(), AppNotice> {
+    let kernel = {
+        let runtime = controller.runtime.lock().await;
+        runtime.kernel.clone()
+    };
+    if let Some(k) = kernel {
+        k.close(Some(id)).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_all_connections(
+    controller: State<'_, AppController>,
+) -> Result<(), AppNotice> {
+    let kernel = {
+        let runtime = controller.runtime.lock().await;
+        runtime.kernel.clone()
+    };
+    if let Some(k) = kernel {
+        k.close(None).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn helper_install(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    install: bool,
+) -> Result<(), AppNotice> {
+    controller.available()?;
+    if install {
+        HelperServiceManager::install().await?;
+    } else {
+        {
+            let mut runtime = controller.runtime.lock().await;
+            if runtime.state.tun {
+                runtime.stop(&app).await?;
+            }
+        }
+        HelperServiceManager::uninstall().await?;
+    }
+    let mut runtime = controller.runtime.lock().await;
+    runtime.state.helper_installed = install;
+    if !install {
+        runtime.state.prefs.preferred_tun = false;
+        let _ = runtime.state.prefs.save(&runtime.dir);
+    }
+    runtime.publish(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sign_out(
+    app: AppHandle,
+    auth: State<'_, Auth>,
+    controller: State<'_, AppController>,
+) -> Result<(), AppNotice> {
+    let mut runtime = controller.runtime.lock().await;
+    let _ = runtime.stop(&app).await;
+    let _ = runtime.forget_profiles();
+    runtime.authenticated = false;
+    runtime.publish(&app);
+    drop(runtime);
+    auth.session.logout().await
+}
+
+#[tauri::command]
+pub fn clipboard(app: AppHandle, text: String) -> Result<(), AppNotice> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|_| AppNotice::KernelUnavailable)
+}
+
+#[tauri::command]
+pub fn autostart(app: AppHandle, enabled: Option<bool>) -> Result<bool, AppNotice> {
+    let manager = app.autolaunch();
+    if let Some(enable) = enabled {
+        let res = if enable {
+            manager.enable()
+        } else {
+            manager.disable()
+        };
+        res.map_err(|e| AppNotice::LaunchAtLoginFailed {
+            detail: e.to_string(),
+        })?;
+    }
+    manager.is_enabled().map_err(|e| AppNotice::LaunchAtLoginFailed {
+        detail: e.to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
+    let updater = app
+        .updater()
+        .map_err(|_| AppNotice::NetworkError {
+            detail: String::new(),
+        })?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|_| AppNotice::NetworkError {
+            detail: String::new(),
+        })?;
+    Ok(match update {
+        Some(u) => UpdateInfo {
+            available: true,
+            version: Some(u.version),
+        },
+        None => UpdateInfo {
+            available: false,
+            version: None,
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn open_data_dir(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+) -> Result<(), AppNotice> {
+    let dir = {
+        let runtime = controller.runtime.lock().await;
+        runtime.dir.clone()
+    };
+    #[allow(deprecated)]
+    app.shell()
+        .open(dir.to_string_lossy().as_ref(), None)
+        .map_err(|_| AppNotice::KernelUnavailable)
+}
+
+#[tauri::command]
+pub fn tray_labels(app: AppHandle, labels: BTreeMap<String, String>) {
+    tray::set_labels(&app, labels);
+}
+
+#[tauri::command]
+pub fn quit(app: AppHandle) {
+    exit_cleanup::run(&app);
+    app.exit(0);
+}

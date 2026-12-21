@@ -1,0 +1,106 @@
+use crate::{platform, state::{Favorite,Preferences}};
+use aurelix_shared::AppNotice;
+use helper_client::{Feed as HelperFeed, PrivilegedHelperClient as Helper,Request,StartOptions};
+use http::Method;
+use mihomo_core::client::{Feed,MihomoClient};
+use percent_encoding::{utf8_percent_encode,NON_ALPHANUMERIC};
+use serde_json::{json,Value};
+use std::{path::PathBuf,time::Duration};
+use tauri::{AppHandle,Emitter,Manager};
+use tokio::{io::AsyncBufReadExt,task::JoinHandle};
+use futures_util::StreamExt;
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub enum Kernel{User(PathBuf),Helper}
+impl Kernel{
+    pub async fn select(&self,group:&str,node:&str)->Result<(),AppNotice>{
+        match self{
+            Self::User(endpoint)=>{
+                let path=format!("/proxies/{}",utf8_percent_encode(group,NON_ALPHANUMERIC));
+                MihomoClient{endpoint:endpoint.clone()}.request(Method::PUT,&path,json!({"name":node}).to_string().into()).await?;
+            }
+            Self::Helper=>{Helper::call(Request::Select{group:group.to_owned(),node:node.to_owned()}).await?;}
+        }Ok(())
+    }
+    pub async fn proxies(&self)->Result<Value,AppNotice>{
+        match self{
+            Self::User(endpoint)=>{
+                let data=MihomoClient{endpoint:endpoint.clone()}.request(Method::GET,"/proxies",Default::default()).await?;
+                serde_json::from_slice(&data).map_err(|_|AppNotice::KernelNotReady)
+            }
+            Self::Helper=>Helper::call(Request::Proxies).await,
+        }
+    }
+    pub async fn close(&self,id:Option<Uuid>)->Result<(),AppNotice>{
+        match self{
+            Self::User(endpoint)=>{
+                let path=id.map_or_else(||"/connections".into(),|id|format!("/connections/{id}"));
+                MihomoClient{endpoint:endpoint.clone()}.request(Method::DELETE,&path,Default::default()).await?;
+            }
+            Self::Helper=>{Helper::call(Request::CloseConnections{id}).await?;}
+        }Ok(())
+    }
+    pub async fn reload(&self,profile:&str,prefs:&Preferences,dir:&std::path::Path)->Result<(),AppNotice>{
+        match self{
+            Self::User(endpoint)=>{
+                let addr=platform::write_config(profile,prefs,dir)?;
+                if &addr!=endpoint{return Err(AppNotice::KernelNotReady)}
+                let config=dir.join("runtime.yaml");
+                MihomoClient{endpoint:endpoint.clone()}.reload(config.to_str().ok_or(AppNotice::InvalidConfigYAML)?).await
+            }
+            Self::Helper=>Helper::call(Request::Reload(options(profile,prefs))).await.map(|_|()),
+        }
+    }
+}
+pub fn options(profile:&str,prefs:&Preferences)->StartOptions{
+    StartOptions{profile:profile.to_owned(),port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:prefs.log_level.clone()}
+}
+
+pub fn valid_selections(profile:&str,prefs:&Preferences)->Result<Vec<Favorite>,AppNotice>{
+    let model=mihomo_core::MihomoYAMLProxyParser::parse(profile)?;
+    Ok(model.groups.iter().filter(|g|g.kind.eq_ignore_ascii_case("select")).filter_map(|g|{
+        let node=prefs.selected.get(&g.name)?;
+        g.proxies.contains(node).then(||Favorite{group:g.name.clone(),node:node.clone()})
+    }).collect())
+}
+#[derive(Clone,Copy)]
+pub enum Channel{Traffic,Connections,Logs}
+impl Channel {
+    fn event(self)->&'static str{match self{Self::Traffic=>"traffic-tick",Self::Logs=>"log-entry",Self::Connections=>"connections-tick"}}
+    fn local(self)->Feed{match self{Self::Traffic=>Feed::Traffic,Self::Logs=>Feed::Logs,Self::Connections=>Feed::Connections}}
+    fn helper(self)->HelperFeed{match self{Self::Traffic=>HelperFeed::Traffic,Self::Logs=>HelperFeed::Logs,Self::Connections=>HelperFeed::Connections}}
+    fn emit(self,app:&AppHandle,data:&[u8]){
+        if let Ok(value)=serde_json::from_slice::<Value>(data){
+            if matches!(self,Self::Traffic){
+                crate::tray::speed(app,&value);
+            }
+            let _=app.emit(self.event(),value);
+        }
+    }
+}
+async fn stream(app:&AppHandle,kernel:&Kernel,channel:Channel)->Result<(),AppNotice>{
+    match kernel{
+        Kernel::User(endpoint)=>{
+            let socket=MihomoClient{endpoint:endpoint.clone()}.subscribe(channel.local()).await?;
+            let mut socket=std::pin::pin!(socket);
+            while let Some(Ok(frame))=socket.next().await{
+                if frame.is_text() || frame.is_binary(){channel.emit(app,&frame.into_data());}
+            }
+        }
+        Kernel::Helper=>{
+            let mut reader=Helper::subscribe(channel.helper()).await?.lines();
+            while let Some(line)=reader.next_line().await.map_err(|_|AppNotice::KernelUnavailable)?{channel.emit(app,line.as_bytes());}
+        }
+    }
+    Ok(())
+}
+pub fn subscribe(app:&AppHandle,kernel:&Kernel,channel:Channel)->JoinHandle<()>{
+    let app=app.clone();let kernel=kernel.clone();
+    tokio::spawn(async move{
+        loop {
+            let _=stream(&app,&kernel,channel).await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+        }
+    })
+}

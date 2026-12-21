@@ -1,0 +1,203 @@
+use aurelix_shared::AppNotice;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UserStatus {
+    Active,
+    Disabled,
+    #[serde(other)]
+    Unknown,
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    Applied,
+    Partial,
+    Pending,
+    Expired,
+    PlanClosed,
+    UserDisabled,
+    QuotaExhausted,
+    Cancelled,
+    #[serde(other)]
+    Unknown,
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceState {
+    Active,
+    Preparing,
+    Limited,
+    Pausing,
+    Paused,
+    Expired,
+    Cancelled,
+    #[serde(other)]
+    Unknown,
+}
+#[derive(Deserialize)]
+pub struct User {
+    pub status: UserStatus,
+}
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub membership_id: Uuid,
+    pub plan_name: String,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub status: Status,
+    pub service_state: Option<ServiceState>,
+    pub monthly_traffic_bytes: Option<String>,
+    pub used_traffic_bytes: Option<String>,
+    pub bound_device_count: Option<u64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Traffic {
+    pub balance_bytes: String,
+}
+#[derive(Deserialize)]
+pub struct Account {
+    pub user: User,
+    pub memberships: Vec<Plan>,
+    pub traffic: Option<Traffic>,
+}
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: Uuid,
+    pub membership_id: Option<Uuid>,
+    pub hwid: String,
+    pub is_current: bool,
+}
+#[derive(Deserialize)]
+pub struct DeviceList {
+    pub devices: Vec<Device>,
+}
+impl Account {
+    pub fn eligible(
+        &self,
+        id: Uuid,
+        now: DateTime<Utc>,
+        connected: bool,
+    ) -> Result<&Plan, AppNotice> {
+        if self.user.status != UserStatus::Active {
+            return Err(if connected {
+                AppNotice::AutoDisconnectedAccountDisabled
+            } else {
+                AppNotice::AccountDisabled
+            });
+        }
+        let plan = self
+            .memberships
+            .iter()
+            .find(|p| {
+                p.membership_id == id
+                    && match p.service_state {
+                        Some(ServiceState::Active) => true,
+                        None => matches!(p.status, Status::Applied | Status::Partial),
+                        _ => false,
+                    }
+                    && p.expires_at.is_none_or(|at| at > now)
+            })
+            .ok_or(if connected {
+                AppNotice::AutoDisconnectedPlanExpired
+            } else {
+                AppNotice::NoActivePlan
+            })?;
+        let bytes = |s: Option<&str>| {
+            s.unwrap_or("0")
+                .parse::<u128>()
+                .map_err(|_| AppNotice::NetworkError {
+                    detail: String::new(),
+                })
+        };
+        let quota = bytes(plan.monthly_traffic_bytes.as_deref())?;
+        if quota > 0
+            && bytes(plan.used_traffic_bytes.as_deref())? >= quota
+            && bytes(self.traffic.as_ref().map(|t| t.balance_bytes.as_str()))? == 0
+        {
+            let plan_name = plan.plan_name.clone();
+            return Err(if connected {
+                AppNotice::AutoDisconnectedQuotaExhausted { plan_name }
+            } else {
+                AppNotice::PlanQuotaExhausted { plan_name }
+            });
+        }
+        Ok(plan)
+    }
+}
+impl Plan {
+    pub fn check_device(&self, devices: &[Device]) -> Result<(), AppNotice> {
+        if self.bound_device_count == Some(0)
+            || !devices
+                .iter()
+                .any(|d| d.membership_id == Some(self.membership_id) && d.is_current)
+        {
+            return Err(AppNotice::AutoDisconnectedDeviceUnbound {
+                plan_name: self.plan_name.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn plan() -> Plan {
+        Plan {
+            membership_id: Uuid::from_u128(1),
+            plan_name: "Plan".into(),
+            expires_at: None,
+            status: Status::Applied,
+            service_state: None,
+            monthly_traffic_bytes: Some("100".into()),
+            used_traffic_bytes: Some("100".into()),
+            bound_device_count: Some(1),
+        }
+    }
+    #[test]
+    fn strict_membership_and_count() {
+        let mut plan = plan();
+        let mut device = Device {
+            id: Uuid::from_u128(2),
+            membership_id: None,
+            hwid: "test".into(),
+            is_current: true,
+        };
+        assert!(plan.check_device(&[device.clone()]).is_err());
+        device.membership_id = Some(plan.membership_id);
+        assert!(plan.check_device(&[device.clone()]).is_ok());
+        plan.bound_device_count = Some(0);
+        assert!(plan.check_device(&[device]).is_err());
+    }
+    #[test]
+    fn quota_and_packs() {
+        let p = plan();
+        let id = p.membership_id;
+        let mut account = Account {
+            user: User {
+                status: UserStatus::Active,
+            },
+            memberships: vec![p],
+            traffic: None,
+        };
+        assert!(matches!(
+            account.eligible(id, Utc::now(), false),
+            Err(AppNotice::PlanQuotaExhausted { .. })
+        ));
+        account.traffic = Some(Traffic {
+            balance_bytes: "1".into(),
+        });
+        assert!(account.eligible(id, Utc::now(), true).is_ok());
+        account.memberships[0].expires_at = Some(Utc::now());
+        assert!(matches!(
+            account.eligible(id, Utc::now(), true),
+            Err(AppNotice::AutoDisconnectedPlanExpired)
+        ));
+    }
+}

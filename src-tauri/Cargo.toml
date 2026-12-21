@@ -1,0 +1,31 @@
+[package]
+name = "aurelix-desktop"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-clipboard-manager = "2"
+aurelix-service = {path="../crates/aurelix-service"}
+aurelix-shared.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url = "2"
+mihomo-core = { path = "../crates/mihomo-core" }
+system-proxy-core = { path = "../crates/system-proxy-core" }
+helper-client = { path = "../crates/helper-client" }
+uuid = { version = "1", features=["serde"] }
+chrono = "0.4"
+tokio = { version = "1", features=["sync","time","signal","rt","io-util"] }
+futures-util = "0.3"
+tempfile = "3"
+http = "1"
+percent-encoding = "2"
