@@ -9,8 +9,8 @@ export function BrandMark({size=18,badge=false}:{size?:number;badge?:boolean}){
  return badge?<span className="brand-badge">{svg}</span>:svg;
 }
 export function useAction(){const [busy,setBusy]=useState(false),guard=useRef(false);return {busy,run:async(work:()=>Promise<unknown>)=>{if(guard.current)return;guard.current=true;setBusy(true);try{await work()}catch(e){report(e)}finally{guard.current=false;setBusy(false)}}}}
-export function Page({title,bar,children,className=""}:{title:Label;bar?:ReactNode;children:ReactNode;className?:string}){
- const {t}=useCopy();return <section className={"page "+className}><header className="page-head"><h1>{t[title]}</h1>{bar}</header><div className="scroll"><div className="content">{children}</div></div></section>
+export function Page({title,bar,children,overlay,className=""}:{title:Label;bar?:ReactNode;children:ReactNode;overlay?:ReactNode;className?:string}){
+ const {t}=useCopy();return <section className={"page "+className}><header className="page-head"><h1>{t[title]}</h1>{bar}</header><div className="scroll"><div className="content">{children}</div></div>{overlay}</section>
 }
 export function Panel({children,className=""}:{children:ReactNode;className?:string}){return <section className={"panel "+className}>{children}</section>}
 export function Empty({title,detail,icon}:{title:string;detail:string;icon?:ReactNode}){return <div className="empty">{icon}<strong>{title}</strong><p>{detail}</p></div>}

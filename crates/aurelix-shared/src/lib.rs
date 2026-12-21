@@ -50,6 +50,7 @@ pub enum AppNotice {
         url: String,
     },
     InvalidConfigYAML,
+    ProxySelectionFailed,
     KernelUnavailable,
     KernelNotReady,
     SystemProxyFailed {

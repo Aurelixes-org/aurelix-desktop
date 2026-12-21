@@ -1,5 +1,5 @@
-use crate::{platform, state::{Favorite,Preferences}};
-use aurelix_shared::{diag_error,diag_warn,AppNotice};
+use crate::{platform, state::Preferences};
+use aurelix_shared::{diag_error,diag_warn,AppNotice,ProxyMode};
 use helper_client::{Feed as HelperFeed, PrivilegedHelperClient as Helper,Request,StartOptions};
 use http::Method;
 use mihomo_core::client::{Feed,MihomoClient};
@@ -14,6 +14,26 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub enum Kernel{User(PathBuf),Helper}
 impl Kernel{
+    pub async fn set_mode(&self, mode: ProxyMode) -> Result<(), AppNotice> {
+        match self {
+            Self::User(endpoint) => {
+                let body = json!({"mode": mode}).to_string();
+                MihomoClient { endpoint: endpoint.clone() }
+                    .request(Method::PATCH, "/configs", body.into()).await?;
+            }
+            Self::Helper => { Helper::call(Request::SetMode { mode }).await?; }
+        }
+        Ok(())
+    }
+
+    pub async fn ensure_global_proxy(&self, proxies: &Value, groups: &[mihomo_core::Group]) -> Result<(), AppNotice> {
+        if let Some(target) = mihomo_core::global_proxy_target(&proxies["proxies"]["GLOBAL"], groups) {
+            aurelix_shared::diag_info!("proxy-mode", "set default GLOBAL selector to {target:?}");
+            self.select("GLOBAL", target).await?;
+        }
+        Ok(())
+    }
+
     pub async fn select(&self,group:&str,node:&str)->Result<(),AppNotice>{
         match self{
             Self::User(endpoint)=>{
@@ -63,13 +83,6 @@ pub fn options(profile:&str,prefs:&Preferences,tun:bool)->StartOptions{
     StartOptions{profile:profile.to_owned(),port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:prefs.log_level.clone(),tun}
 }
 
-pub fn valid_selections(profile:&str,prefs:&Preferences)->Result<Vec<Favorite>,AppNotice>{
-    let model=mihomo_core::MihomoYAMLProxyParser::parse(profile)?;
-    Ok(model.groups.iter().filter(|g|g.kind.eq_ignore_ascii_case("select")).filter_map(|g|{
-        let node=prefs.selected.get(&g.name)?;
-        g.proxies.contains(node).then(||Favorite{group:g.name.clone(),node:node.clone()})
-    }).collect())
-}
 #[derive(Clone,Copy)]
 pub enum Channel{Traffic,Connections,Logs}
 impl Channel {

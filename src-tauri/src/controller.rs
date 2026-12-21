@@ -2,7 +2,7 @@ use crate::{
     auth::Auth,
     kernel::{self, Channel, Kernel},
     platform,
-    state::{Changes, DesktopState, Favorite, Preferences},
+    state::{Changes, DesktopState, Favorite, Preferences, ProxySelection},
 };
 use aurelix_service::{
     api::AurelixApi,
@@ -10,7 +10,7 @@ use aurelix_service::{
     profile::{Profile,ProfileManager},
     DeviceMetadata,
 };
-use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice};
+use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice,ProxyMode};
 use chrono::Utc;
 use helper_client::{PrivilegedHelperClient as Helper,Request};
 use mihomo_core::{client::MihomoClient,process::MihomoProcessManager,MihomoYAMLProxyParser};
@@ -37,7 +37,20 @@ pub struct Runtime {
     pub authenticated:bool,
     account_id:Option<String>,
     last_focus:Option<Instant>,
-    pub quick_nodes:Vec<Favorite>,
+    pub proxy_groups: Vec<SelectableGroup>,
+    selection_revision: u64,
+}
+pub struct SelectableGroup {
+    pub name: String,
+    pub members: Vec<String>,
+    pub now: Option<String>,
+}
+
+impl SelectableGroup {
+    fn restore_saved(&mut self, prefs: &Preferences) {
+        self.now = prefs.selected.get(&self.name).filter(|node| self.members.contains(node))
+            .or_else(|| self.members.first()).cloned();
+    }
 }
 impl AppController {
     pub fn open(dir:PathBuf)->io::Result<Self>{
@@ -49,7 +62,7 @@ impl AppController {
         aurelix_shared::diag::set_enabled(prefs.debug_log);
         diag_info!("app","opened controller data_dir={} debug_log={}",dir.display(),prefs.debug_log);
         let process=MihomoProcessManager::new(dir.join("kernel.pid.json"));
-        Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,quick_nodes:Vec::new()}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
+        Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,proxy_groups:Vec::new(),selection_revision:0}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
     }
     pub fn available(&self)->Result<(),AppNotice>{
         if self.exiting.load(Ordering::Acquire){Err(AppNotice::KernelNotReady)}else{Ok(())}
@@ -116,6 +129,9 @@ impl Runtime {
         let process=self.process.stop().map_err(|e|{diag_error!("kernel","process.stop failed: {e}");AppNotice::KernelUnavailable});
         if process.is_ok() && !self.state.tun{self.kernel=None;}
         self.state.running=self.kernel.is_some();
+        if !self.state.running {
+            for group in &mut self.proxy_groups { group.restore_saved(&self.state.prefs); }
+        }
         let _=app.emit("traffic-tick",serde_json::json!({"up":0,"down":0}));
         let _=app.emit("connections-tick",serde_json::json!({"connections":[],"uploadTotal":0,"downloadTotal":0}));
         self.publish(app);
@@ -189,12 +205,56 @@ impl Runtime {
         if let Err(e)=next.save(&self.dir){self.stop(app).await?;return Err(e)}
         self.state.prefs=next;
         self.state.active_plan_name=Some(name);
-        self.update_quick_nodes(&profile.yaml);
         Ok(())
     }
-    fn update_quick_nodes(&mut self,source:&str){
-        self.quick_nodes=MihomoYAMLProxyParser::parse(source).ok().and_then(|p|p.groups.into_iter().find(|g|g.kind.eq_ignore_ascii_case("select")))
-            .map(|g|g.proxies.into_iter().map(|node|Favorite{group:g.name.clone(),node}).collect()).unwrap_or_default();
+
+    pub fn primary_proxy_group(&self) -> Option<&SelectableGroup> {
+        self.proxy_groups.iter().find(|group| group.name == "Proxy")
+            .or_else(|| self.proxy_groups.first())
+    }
+
+    async fn refresh_proxy_groups(&mut self, source: &str, prefs: &Preferences, restore_selections: bool) -> Result<(), AppNotice> {
+        let parsed = MihomoYAMLProxyParser::parse(source)?;
+        let mut live = if let Some(kernel) = &self.kernel {
+            match kernel.proxies().await {
+                Ok(proxies) => Some(proxies),
+                Err(error) if restore_selections => return Err(error),
+                Err(error) => {
+                    diag_warn!("proxy-selection", "read kernel selections failed: {error:?}");
+                    None
+                }
+            }
+        } else { None };
+        let mut groups: Vec<_> = parsed.groups.iter().filter(|group| group.kind.eq_ignore_ascii_case("select"))
+            .map(|group| {
+                let mut selection = SelectableGroup { name: group.name.clone(), members: group.proxies.clone(), now: None };
+                selection.restore_saved(prefs);
+                if let Some(actual) = live.as_ref().and_then(|proxies| proxies["proxies"].get(&selection.name)) {
+                    if let Some(members) = actual["all"].as_array() {
+                        selection.members = members.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                    }
+                    selection.now = actual["now"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
+                }
+                selection
+            }).collect();
+        if let Some(kernel) = self.kernel.as_ref().filter(|_| restore_selections) {
+            for group in &mut groups {
+                if let Some(node) = prefs.selected.get(&group.name).filter(|node| group.members.contains(node)) {
+                    kernel.select(&group.name, node).await?;
+                    group.now = Some(node.clone());
+                    if group.name == "GLOBAL" {
+                        if let Some(global) = live.as_mut().and_then(|proxies| proxies["proxies"].get_mut("GLOBAL")) {
+                            global["now"] = node.as_str().into();
+                        }
+                    }
+                }
+            }
+            if let Some(proxies) = &live {
+                kernel.ensure_global_proxy(proxies, &parsed.groups).await?;
+            }
+        }
+        self.proxy_groups = groups;
+        Ok(())
     }
     fn ensure_writable_cache_db(&self){
         let cache=self.dir.join("cache.db");
@@ -226,7 +286,7 @@ impl Runtime {
             self.state.tun=false;
             MihomoClient{endpoint}.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
         }
-        self.apply_selections(profile,prefs).await?;
+        self.refresh_proxy_groups(profile,prefs,true).await?;
         if prefs.preferred_system_proxy{
             platform::enable_proxy(&self.dir,prefs.port)?;self.state.system_proxy=true;
         }
@@ -234,18 +294,14 @@ impl Runtime {
         self.listen(app);
         Ok(())
     }
-    async fn apply_selections(&self,profile:&str,prefs:&Preferences)->Result<(),AppNotice>{
-        let k=self.kernel.as_ref().ok_or(AppNotice::KernelUnavailable)?;
-        for choice in kernel::valid_selections(profile,prefs)?{k.select(&choice.group,&choice.node).await?;}
-        Ok(())
-    }
     async fn reload(&mut self,app:&AppHandle,source:&str,prefs:&Preferences)->Result<(),AppNotice>{
         let Some(k)=self.kernel.clone() else{return Ok(())};
         self.cancel_streams();
         let result=k.reload(source,prefs,&self.dir).await;
         if let Err(e)=result{self.stop(app).await?;return Err(e)}
+        let result = self.refresh_proxy_groups(source,prefs,true).await;
         self.listen(app);
-        self.apply_selections(source,prefs).await
+        result
     }
     pub async fn preferences(&mut self,app:&AppHandle,changes:Changes)->Result<(),AppNotice>{
         let previous=self.state.prefs.clone();let mut next=previous.clone();
@@ -258,6 +314,8 @@ impl Runtime {
             let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
             return self.connect(app,id,Some(next.preferred_tun),Some(next.preferred_system_proxy)).await;
         }
+        let mut loaded_mode = false;
+        let mut patched_mode = false;
         if self.state.running{
             let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
             if toggle && !next.preferred_tun && !next.preferred_system_proxy {self.stop(app).await?;}
@@ -268,7 +326,8 @@ impl Runtime {
                 if next.preferred_tun && !helper_available{return Err(AppNotice::TunHelperRequired)}
                 self.stop(app).await?;
                 if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
-            }else if next.preferred_tun!=self.state.tun{
+                loaded_mode = true;
+            }else if changes.tun.is_some() && next.preferred_tun!=self.state.tun{
                 if let Some(k @ Kernel::Helper)=self.kernel.clone(){
                     diag_info!("kernel","hot-switching TUN to {} on running helper kernel",next.preferred_tun);
                     k.set_tun(next.preferred_tun).await?;
@@ -283,19 +342,44 @@ impl Runtime {
                     self.state.helper_installed=true;
                     self.stop(app).await?;
                     if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
+                    loaded_mode = true;
                 }
             }else{
-                if next.allow_lan!=previous.allow_lan || next.mode!=previous.mode || next.log_level!=previous.log_level{
+                if next.allow_lan!=previous.allow_lan || next.log_level!=previous.log_level{
                     let source=self.profile(id)?.yaml;
                     self.reload(app,&source,&next).await?;
+                    loaded_mode = true;
                 }
                 if next.preferred_system_proxy!=self.state.system_proxy{
                     if next.preferred_system_proxy{platform::enable_proxy(&self.dir,next.port)?;}else{platform::restore_proxy(&self.dir)?;}
                     self.state.system_proxy=next.preferred_system_proxy;
                 }
             }
+            if self.state.running && !loaded_mode && next.mode != previous.mode {
+                let kernel = self.kernel.as_ref().ok_or(AppNotice::KernelNotReady)?;
+                if next.mode == ProxyMode::Global {
+                    let parsed = MihomoYAMLProxyParser::parse(&self.profile(id)?.yaml)?;
+                    let proxies = kernel.proxies().await?;
+                    kernel.ensure_global_proxy(&proxies, &parsed.groups).await?;
+                }
+                diag_info!("proxy-mode", "patch routing mode {:?} -> {:?}", previous.mode, next.mode);
+                kernel.set_mode(next.mode).await?;
+                patched_mode = true;
+            }
         }
-        self.state.prefs=next;self.publish(app);self.state.prefs.save(&self.dir)
+        if let Err(error) = next.save(&self.dir) {
+            if patched_mode {
+                if let Some(kernel) = &self.kernel {
+                    if let Err(rollback) = kernel.set_mode(previous.mode).await {
+                        diag_error!("proxy-mode", "restore previous routing mode failed: {rollback:?}");
+                        self.state.prefs.mode = next.mode;
+                        self.publish(app);
+                    }
+                }
+            }
+            return Err(error);
+        }
+        self.state.prefs=next;self.publish(app);Ok(())
     }
     pub async fn sync(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
         let auth=app.state::<Auth>();
@@ -306,7 +390,9 @@ impl Runtime {
         if changed || self.state.prefs.active_plan_id!=Some(id){
             self.reload(app,&profile.yaml,&self.state.prefs.clone()).await?;
         }
-        self.update_quick_nodes(&profile.yaml);
+        if !self.state.running {
+            self.refresh_proxy_groups(&profile.yaml, &self.state.prefs.clone(), false).await?;
+        }
         self.state.prefs.active_plan_id=Some(id);
         if plan_name.is_some(){self.state.active_plan_name=plan_name;}
         self.state.prefs.save(&self.dir)?;
@@ -344,7 +430,17 @@ impl Runtime {
             }
             let plan=account.memberships.iter().find(|p|p.membership_id==id);
             self.state.active_plan_name=plan.map(|p|p.plan_name.clone());
-            if plan.is_none() && !self.state.running {self.state.prefs.active_plan_id=None; self.state.prefs.save(&self.dir)?;}
+            if plan.is_none() && !self.state.running {
+                self.state.prefs.active_plan_id=None;
+                self.proxy_groups.clear();
+                self.state.prefs.save(&self.dir)?;
+            } else if !self.state.running && self.proxy_groups.is_empty() && self.profile_path(id).is_file() {
+                let result = match self.profile(id) {
+                    Ok(profile) => self.refresh_proxy_groups(&profile.yaml, &self.state.prefs.clone(), false).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result { diag_warn!("proxy-selection", "load cached selector groups failed: {error:?}"); }
+            }
         }
         let login_sync_target=if (!was_authenticated || switched_account) && !self.state.running {
             account
@@ -387,31 +483,74 @@ impl Runtime {
         Ok(())
     }
     pub async fn nodes(&self)->Result<Value,AppNotice>{
-        let Some(id)=self.state.prefs.active_plan_id else{return Ok(serde_json::json!({"proxies":[],"groups":[]}))};
+        let Some(id)=self.state.prefs.active_plan_id else{return Ok(serde_json::json!({"proxies":[],"groups":[],"planId":null,"selectionRevision":self.selection_revision}))};
         let mut dto=serde_json::to_value(MihomoYAMLProxyParser::parse(&self.profile(id)?.yaml)?).map_err(|_|AppNotice::InvalidConfigYAML)?;
         let mut groups=dto.as_object_mut().and_then(|m|m.remove("proxy-groups")).unwrap_or_else(||serde_json::json!([]));
-        if let Some(k)=&self.kernel{
-            let all=k.proxies().await?;
-            if let Some(groups)=groups.as_array_mut(){
-                for group in groups{
-                    let name=group["name"].as_str().unwrap_or_default().to_owned();
-                    if let Some(actual)=all["proxies"].get(name){
-                        group["now"]=actual["now"].clone();
-                        if actual["all"].is_array(){group["proxies"]=actual["all"].clone();}
+        let live = if let Some(kernel) = &self.kernel { Some(kernel.proxies().await?) } else { None };
+        if let Some(groups) = groups.as_array_mut() {
+            for group in groups {
+                let name = group["name"].as_str().unwrap_or_default();
+                if let Some(actual) = live.as_ref().and_then(|all| all["proxies"].get(name)) {
+                    if let Some(now) = actual["now"].as_str().filter(|name| !name.is_empty()) {
+                        group["now"] = now.into();
                     }
+                    if actual["all"].is_array() { group["proxies"] = actual["all"].clone(); }
+                } else if let Some(members) = group["proxies"].as_array() {
+                    let selected = self.state.prefs.selected.get(name).filter(|node| {
+                        members.iter().any(|member| member.as_str() == Some(node.as_str()))
+                    }).map(String::as_str).or_else(|| members.first().and_then(Value::as_str));
+                    if let Some(now) = selected { group["now"] = now.into(); }
                 }
             }
         }
-        dto["groups"]=groups;Ok(dto)
+        dto["groups"]=groups;
+        dto["planId"]=serde_json::json!(id);
+        dto["selectionRevision"]=self.selection_revision.into();
+        Ok(dto)
     }
-    pub async fn select(&mut self,app:&AppHandle,group:String,node:String)->Result<(),AppNotice>{
-        let id=self.state.prefs.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
-        let config=MihomoYAMLProxyParser::parse(&self.profile(id)?.yaml)?;
-        if !config.groups.iter().any(|g|g.name==group && g.kind.eq_ignore_ascii_case("select") && g.proxies.contains(&node)){
-            return Err(AppNotice::InvalidConfigYAML)
+
+    pub async fn select(&mut self, app: &AppHandle, plan_id: Uuid, group: String, node: String) -> Result<ProxySelection, AppNotice> {
+        if self.state.prefs.active_plan_id != Some(plan_id) { return Err(AppNotice::NoActivePlan); }
+        if self.proxy_groups.is_empty() {
+            let profile = self.profile(plan_id)?;
+            self.refresh_proxy_groups(&profile.yaml, &self.state.prefs.clone(), false).await?;
         }
-        if let Some(k)=&self.kernel{k.select(&group,&node).await?;}
-        self.state.prefs.selected.insert(group,node);self.state.prefs.save(&self.dir)?;self.publish(app);Ok(())
+        let Some(selection) = self.proxy_groups.iter_mut().find(|item| item.name == group) else {
+            diag_warn!("proxy-selection", "selector group {group:?} is unavailable");
+            return Err(AppNotice::ProxySelectionFailed);
+        };
+        if node.is_empty() || matches!(group.as_str(), "." | "..") || (self.kernel.is_none() && !selection.members.contains(&node)) {
+            diag_warn!("proxy-selection", "group={group:?} cannot select node={node:?}");
+            return Err(AppNotice::ProxySelectionFailed);
+        }
+        diag_info!("proxy-selection", "select group={group:?} node={node:?} running={}", self.state.running);
+        if selection.now.as_deref() != Some(node.as_str()) {
+            let mut next = self.state.prefs.clone();
+            next.selected.insert(group.clone(), node.clone());
+            next.save(&self.dir)?;
+            if let Some(kernel) = &self.kernel {
+                if let Err(error) = kernel.select(&group, &node).await {
+                    diag_error!("proxy-selection", "kernel rejected group={group:?} node={node:?}: {error:?}");
+                    if let Err(rollback) = self.state.prefs.save(&self.dir) {
+                        diag_error!("proxy-selection", "restore saved selection failed: {rollback:?}");
+                    }
+                    return Err(AppNotice::ProxySelectionFailed);
+                }
+            }
+            self.state.prefs = next;
+            selection.now = Some(node.clone());
+            if !selection.members.contains(&node) { selection.members.push(node.clone()); }
+        }
+        self.selection_revision += 1;
+        let update = ProxySelection { plan_id, group, node, revision: self.selection_revision };
+        if let Err(error) = app.emit("proxy-selected", &update) {
+            diag_error!("proxy-selection", "emit proxy-selected failed: {error}");
+        }
+        if let Err(error) = app.emit("state-changed", &self.state) {
+            diag_error!("proxy-selection", "emit state-changed failed: {error}");
+        }
+        crate::tray::refresh_node_checks(app, self, &update.group);
+        Ok(update)
     }
     pub fn favorite(&mut self,app:&AppHandle,group:String,node:String)->Result<(),AppNotice>{
         let choice=Favorite{group,node};
@@ -429,7 +568,7 @@ impl Runtime {
             }Ok(())
         };
         clean().map_err(|_|AppNotice::KernelUnavailable)?;
-        self.state.prefs.active_plan_id=None;self.state.active_plan_name=None;self.state.prefs.selected.clear();self.state.prefs.favorites.clear();self.quick_nodes.clear();
+        self.state.prefs.active_plan_id=None;self.state.active_plan_name=None;self.state.prefs.selected.clear();self.state.prefs.favorites.clear();self.proxy_groups.clear();
         self.state.prefs.save(&self.dir)
     }
     pub fn focus_due(&mut self)->bool{

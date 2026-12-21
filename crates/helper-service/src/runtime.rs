@@ -140,7 +140,24 @@ impl Runtime{
                 diag_warn!("helper","PATCH /configs tun={enable} failed ({patch_err:?}), falling back to in-process PUT /configs reload");
                 let Some(mut opts)=self.last_options.clone() else{return Err(patch_err)};
                 opts.tun=enable;
-                self.reload(opts).await
+                let profile = mihomo_core::MihomoYAMLProxyParser::parse(&opts.profile)?;
+                let result = self.reload(opts).await?;
+                let restore_global = async {
+                    let data = self.client.request(http::Method::GET, "/proxies/GLOBAL", Default::default()).await?;
+                    let global = serde_json::from_slice(&data).map_err(|error| {
+                        diag_error!("helper", "decode GLOBAL selector after TUN reload failed: {error}");
+                        AppNotice::KernelNotReady
+                    })?;
+                    if let Some(target) = mihomo_core::global_proxy_target(&global, &profile.groups) {
+                        let body = json!({"name":target}).to_string();
+                        self.client.request(http::Method::PUT, "/proxies/GLOBAL", body.into()).await?;
+                    }
+                    Ok::<_, AppNotice>(())
+                }.await;
+                if let Err(error) = restore_global {
+                    diag_warn!("helper", "restore GLOBAL selector after TUN reload failed: {error:?}");
+                }
+                Ok(result)
             }
         }
     }
@@ -153,11 +170,16 @@ impl Runtime{
             _ if self.owner.is_none()=>Err(AppNotice::KernelNotReady),
             Request::Reload(options)=>self.reload(options).await,
             Request::SetTun{enable}=>self.set_tun(enable).await,
+            Request::SetMode { mode } if mode != aurelix_shared::ProxyMode::Unknown => {
+                let body = json!({"mode": mode}).to_string();
+                self.client.request(http::Method::PATCH, "/configs", body.into()).await?;
+                if let Some(options) = &mut self.last_options { options.mode = mode; }
+                Ok(Value::Null)
+            }
             req=>{
                 let (method,path,body)=match req{
                     Request::Version=>(http::Method::GET,"/version".to_owned(),Vec::new()),
                     Request::Proxies=>(http::Method::GET,"/proxies".to_owned(),Vec::new()),
-                    Request::SetMode{mode} if mode!=aurelix_shared::ProxyMode::Unknown=>(http::Method::PATCH,"/configs".to_owned(),json!({"mode":mode}).to_string().into_bytes()),
                     Request::Select{group,node} if !group.is_empty() && !node.is_empty() && group.len()<=2048 && node.len()<=2048 && !matches!(group.as_str(),"."|"..")=>
                         (http::Method::PUT,format!("/proxies/{}",percent_encoding::utf8_percent_encode(&group,percent_encoding::NON_ALPHANUMERIC)),json!({"name":node}).to_string().into_bytes()),
                     Request::CloseConnections{id}=>(http::Method::DELETE,id.map_or_else(||"/connections".to_owned(),|id|format!("/connections/{id}")),Vec::new()),

@@ -110,9 +110,48 @@ impl MihomoYAMLProxyParser {
             .map_err(|_| AppNotice::InvalidConfigYAML)
     }
 }
+
+pub fn global_proxy_target<'a>(global: &serde_json::Value, groups: &'a [Group]) -> Option<&'a str> {
+    let current = global["now"].as_str().unwrap_or_default();
+    if !current.is_empty() && !current.eq_ignore_ascii_case("DIRECT") && !current.eq_ignore_ascii_case("REJECT") {
+        return None;
+    }
+
+    let members = global["all"].as_array()?;
+    let eligible = |group: &&Group| {
+        !matches!(group.name.as_str(), "DIRECT" | "REJECT" | "GLOBAL")
+            && members.iter().any(|member| member.as_str() == Some(group.name.as_str()))
+    };
+    groups.iter().filter(eligible).find(|group| group.name == "Proxy")
+        .or_else(|| groups.iter().find(eligible))
+        .map(|group| group.name.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_defaults_to_primary_group_but_preserves_an_explicit_target() {
+        let profile = MihomoYAMLProxyParser::parse(
+            "proxy-groups: [{name: Auto, type: url-test}, {name: Proxy, type: select}]",
+        ).unwrap();
+        let mut global = serde_json::json!({
+            "now":"DIRECT", "all":["DIRECT", "REJECT", "manual-node", "Auto", "Proxy"]
+        });
+        for current in ["", "DIRECT", "REJECT"] {
+            global["now"] = current.into();
+            assert_eq!(global_proxy_target(&global, &profile.groups), Some("Proxy"));
+        }
+        for current in ["manual-node", "Auto", "Proxy"] {
+            global["now"] = current.into();
+            assert_eq!(global_proxy_target(&global, &profile.groups), None);
+        }
+        global["now"] = "DIRECT".into();
+        global["all"] = serde_json::json!(["DIRECT", "manual-node", "Auto"]);
+        assert_eq!(global_proxy_target(&global, &profile.groups), Some("Auto"));
+        assert_eq!(global_proxy_target(&global, &[]), None);
+    }
     #[test]
     fn override_controller_and_dns() {
         let builder = MihomoConfigBuilder {

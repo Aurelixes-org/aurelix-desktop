@@ -12,8 +12,11 @@ export interface DesktopState {
 }
 export interface Device { deviceName:string; hwid:string; arch:string; osVersion:string; appVersion:string }
 export interface ProxyNode {name:string;type:string;server:string;port:number}
-export interface ProxyGroup {name:string;type:string;proxies:string[];now?:string}
+export interface ProxyGroup {name:string;type:string;proxies:string[];now?:string|undefined}
 export interface ProxyList {proxies:ProxyNode[];groups:ProxyGroup[]}
+interface ProxySelection {planId:string;group:string;node:string;revision:number}
+interface ProxySnapshot extends ProxyList {planId:string|null;selectionRevision:number}
+interface PendingSelection {node:string;confirmedNow:string|undefined}
 export interface Traffic {up:number;down:number}
 export interface Connection {id:string;metadata:{host?:string;destinationIP?:string;destinationPort?:string;process?:string;processPath?:string}; rule:string; chains:string[];upload:number;download:number}
 export interface Connections {connections:Connection[]|null;uploadTotal:number;downloadTotal:number}
@@ -27,8 +30,19 @@ export const useTraffic=create<Traffic & {history:Traffic[]}>(()=>({up:0,down:0,
 export const useConnections=create<Connections>(()=>({connections:[],uploadTotal:0,downloadTotal:0}));
 export const useLogs=create<{entries:Log[]}>(()=>({entries:[]}));
 let logIndex=0, generation=0, refreshSeq=0, proxySeq=0;
+const pendingSelections=new Map<string,PendingSelection>();
+const confirmedSelections=new Map<string,ProxySelection>();
+let selectionQueue=Promise.resolve();
+let selectionEpoch=0;
+
+function resetSelections(){
+ selectionEpoch++;
+ pendingSelections.clear();
+ confirmedSelections.clear();
+}
 export function clearSession(){
  generation++;refreshSeq++;proxySeq++;
+ resetSelections();
  useAccount.setState({account:null,devices:[],authenticated:false,isRestoringSession:false});useProxies.setState({proxies:[],groups:[],pings:{}});
  useLogs.setState({entries:[]});useConnections.setState({connections:[],uploadTotal:0,downloadTotal:0});useTraffic.setState({up:0,down:0,history:[]});
 }
@@ -73,8 +87,58 @@ export async function refresh(){
 }
 export async function loadProxies(){
  const seq=++proxySeq;
- const list=await command<ProxyList>("proxies");
- if(seq===proxySeq)useProxies.setState(list);
+ const list=await command<ProxySnapshot>("proxies");
+ if(seq!==proxySeq)return;
+ const groups=list.groups.map(group=>{
+  const confirmed=confirmedSelections.get(group.name);
+  const now=confirmed?.planId===list.planId && confirmed.revision>list.selectionRevision ? confirmed.node : group.now;
+  const pending=pendingSelections.get(group.name);
+  if(pending)pending.confirmedNow=now;
+  return {...group,now:pending?.node??now};
+ });
+ useProxies.setState({proxies:list.proxies,groups});
+}
+
+function updateProxyGroup(group:string,now:string|undefined){
+ useProxies.setState(state=>({groups:state.groups.map(current=>current.name===group && current.now!==now ? {...current,now} : current)}));
+}
+
+function applyProxySelection(selection:ProxySelection){
+ const {planId,group,node,revision}=selection;
+ if(planId!==useApp.getState().desktop?.activePlanId || revision<=(confirmedSelections.get(group)?.revision??0))return;
+ confirmedSelections.set(group,selection);
+ const pending=pendingSelections.get(group);
+ if(pending)pending.confirmedNow=node;
+ else updateProxyGroup(group,node);
+}
+
+export function selectProxy(group:string,node:string):Promise<void>|undefined{
+ const planId=useApp.getState().desktop?.activePlanId;
+ const current=useProxies.getState().groups.find(candidate=>candidate.name===group);
+ if(!planId || !current || node===(current.now??current.proxies[0]))return;
+ const prior=pendingSelections.get(group);
+ const pending={node,confirmedNow:prior ? prior.confirmedNow : current.now};
+ pendingSelections.set(group,pending);
+ updateProxyGroup(group,node);
+ const epoch=selectionEpoch;
+ const isCurrentPlan=()=>selectionEpoch===epoch && useApp.getState().desktop?.activePlanId===planId;
+ const task=selectionQueue.then(async()=>{
+  if(!isCurrentPlan())return;
+  try{
+   const result=await command<ProxySelection>("select_proxy",{planId,group,node});
+   if(isCurrentPlan())applyProxySelection(result);
+  }catch(error){
+   if(isCurrentPlan() && pendingSelections.get(group)===pending)report(error);
+   throw error;
+  }finally{
+   if(isCurrentPlan() && pendingSelections.get(group)===pending){
+    pendingSelections.delete(group);
+    updateProxyGroup(group,pending.confirmedNow);
+   }
+  }
+ });
+ selectionQueue=task.catch(error=>diagWarn("proxy-selection","selection request failed",error));
+ return task;
 }
 export async function preferences(changes:Partial<Pick<DesktopState,"mode"|"port"|"allowLan"|"logLevel"|"systemProxy"|"tun"|"autoUpdates"|"onboarded"|"debugLog">>){
  await command("set_preferences",{changes});
@@ -95,6 +159,11 @@ export function startDesktopListeners(){
  function applyDesktop(desktop:DesktopState){
    if(desktop.recoveredProxy&&!recovered){recovered=true;report({kind:"recovered"})}
    const prior=useApp.getState().desktop;
+   if(prior && desktop.activePlanId!==prior.activePlanId){
+    resetSelections();
+    proxySeq++;
+    useProxies.setState({groups:[],proxies:[],pings:{}});
+   }
    useApp.setState({desktop});
    if(!desktop.running){useTraffic.setState({up:0,down:0,history:[]});useConnections.setState({connections:[],uploadTotal:0,downloadTotal:0})}
    if(prior && (desktop.activePlanId!==prior.activePlanId||desktop.running!==prior.running) && useAccount.getState().account)void loadProxies().catch(report);
@@ -104,6 +173,7 @@ export function startDesktopListeners(){
  register<Omit<Log,"at"|"id">>("log-entry",entry=>useLogs.setState(s=>({entries:[...s.entries.slice(-999),{...entry,at:Date.now(),id:++logIndex}]})));
  register<unknown>("account-updated",value=>{if(clientAccountSummarySchema(value) && value.user.id===useAccount.getState().account?.user.id)useAccount.setState({account:value})});
  register("proxies-updated",()=>{if(useAccount.getState().account)void loadProxies().catch(report)});
+ register<ProxySelection>("proxy-selected",applyProxySelection);
  register<AppNotice>("notice",report);
  register<AppNotice>("session-ended",report);
  register<UpdateInfo>("update-available",info=>{if(info?.available)useApp.setState({availableUpdate:info,updateProgress:null})});

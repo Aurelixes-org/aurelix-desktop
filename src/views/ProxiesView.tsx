@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpDown,
+  CheckCircle,
   ChevronDown,
   RefreshCw,
   Search,
@@ -11,12 +12,13 @@ import {
 } from "lucide-react";
 import { Empty, Modes, Page, Panel, Spinner, useAction } from "../components/common";
 import { displayNode } from "../i18n/displayNode";
-import { useCopy } from "../i18n/format";
+import { fmt, useCopy } from "../i18n/format";
 import {
   command,
   loadProxies,
   ping,
   report,
+  selectProxy,
   useApp,
   useProxies,
   type ProxyGroup,
@@ -39,14 +41,16 @@ function ProxyGroupCard({
   defaultOpen,
   nodeMap,
   groupMap,
+  onSelect,
 }: {
   group: ProxyGroup;
   defaultOpen: boolean;
   nodeMap: Map<string, ProxyNode>;
   groupMap: Map<string, ProxyGroup>;
+  onSelect: (group: string, node: string) => void;
 }) {
   const { t } = useCopy();
-  const desktop = useApp((s) => s.desktop);
+  const savedFavorites = useApp((s) => s.desktop?.favorites);
   const pings = useProxies((s) => s.pings);
   const [open, setOpen] = useState(defaultOpen);
   const [sort, setSort] = useState<SortMode>("original");
@@ -54,9 +58,8 @@ function ProxyGroupCard({
   const [query, setQuery] = useState("");
   const [testingGroup, setTestingGroup] = useState(false);
 
-  const selectedNode =
-    desktop?.selected[group.name] ?? group.now ?? group.proxies[0] ?? "";
-  const favorites = desktop?.favorites ?? [];
+  const selectedNode = group.now ?? group.proxies[0] ?? "";
+  const favorites = savedFavorites ?? [];
   const isSelectable = group.type.toLowerCase() === "select";
 
   const visibleNodes = useMemo(() => {
@@ -211,26 +214,19 @@ function ProxyGroupCard({
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
-                  onClick={() => {
-                    if (!isSelectable) return;
-                    void command("select_proxy", { group: group.name, node: name }).catch(
-                      report,
-                    );
-                  }}
+                  onClick={() => { if (isSelectable) onSelect(group.name, name); }}
                   onKeyDown={(e) => {
-                    if (!isSelectable) return;
+                    if (!isSelectable || e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      void command("select_proxy", {
-                        group: group.name,
-                        node: name,
-                      }).catch(report);
+                      onSelect(group.name, name);
                     }
                   }}
                 >
                   <div className="node-top">
-                    <span className="node-name" title={name}>
-                      {displayNode(name)}
+                    <span className="node-heading">
+                      {isSelected && <CheckCircle className="node-check" size={15} aria-hidden="true" />}
+                      <span className="node-name" title={name}>{displayNode(name)}</span>
                     </span>
                     <button
                       type="button"
@@ -303,6 +299,16 @@ export function ProxiesView() {
   const groups = useProxies((s) => s.groups);
   const proxies = useProxies((s) => s.proxies);
   const action = useAction();
+  const [toast, setToast] = useState<{ id: number; node: string } | null>(null);
+  const toastId = useRef(0);
+
+  function handleSelect(group: string, node: string) {
+    const selection = selectProxy(group, node);
+    if (!selection) return;
+    const id = ++toastId.current;
+    setToast({ id, node });
+    void selection.catch(() => setToast(current => current?.id === id ? null : current));
+  }
 
   const nodeMap = useMemo(
     () => new Map(proxies.map((p) => [p.name, p])),
@@ -323,6 +329,18 @@ export function ProxiesView() {
   return (
     <Page
       title="navProxies"
+      className="proxies-page"
+      overlay={
+        <div className="proxy-toast-region" role="status" aria-atomic="true">
+          {toast && (
+            <div className="proxy-switch-toast" key={toast.id}
+              onAnimationEnd={() => setToast(current => current?.id === toast.id ? null : current)}>
+              <CheckCircle size={15} aria-hidden="true" />
+              <span>{fmt(t.proxiesSwitchedFormat, displayNode(toast.node))}</span>
+            </div>
+          )}
+        </div>
+      }
       bar={
         <div className="page-bar">
           <Modes />
@@ -362,6 +380,7 @@ export function ProxiesView() {
             defaultOpen={idx === 0}
             nodeMap={nodeMap}
             groupMap={groupMap}
+            onSelect={handleSelect}
           />
         ))
       )}

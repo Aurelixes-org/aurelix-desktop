@@ -130,8 +130,8 @@ export function SettingsView() {
             label={t.settingsAppearanceTitle}
             value={theme}
             items={[
-              ["dark", t.appearanceDark],
               ["system", t.appearanceSystem],
+              ["dark", t.appearanceDark],
               ["light", t.appearanceLight],
             ]}
             change={setTheme}

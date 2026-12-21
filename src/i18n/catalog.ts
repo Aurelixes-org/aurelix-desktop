@@ -13,7 +13,7 @@ export const catalog = {
     current: "Current",
     close: "Close",
     installUpdate: "Install update",
-    upToDate: "You have the latest version.",
+    upToDate: "You have the latest version",
     quiet: "Silent",
     info: "Info",
     debug: "Debug",
@@ -34,7 +34,8 @@ export const catalog = {
     process: "Process",
     rule: "Rule",
     chain: "Proxy chain",
-    updateAvailable: "An update is available.",
+    updateAvailable: "An update is available",
+    proxiesSwitchedFormat: "Switched to %@",
     updateDialogTitle: "Update Available",
     updateDialogMessageFormat: "A new version (%@) is available. Download and install it now?",
     updateDialogLater: "Later",
@@ -49,7 +50,7 @@ export const catalog = {
     selectPlan: "Select a plan",
     dateUnknown: "—",
     unitMs: "ms",
-    systemProxyRecovered: "Restored the previous system proxy settings.",
+    systemProxyRecovered: "Restored the previous system proxy settings",
 
     languageSystem: "System",
     languageToggleShort: "中文",
@@ -73,7 +74,7 @@ export const catalog = {
     signOut: "Sign Out",
     updateRequiredPrefix: "Update Required",
     recoveredProxyNotice:
-      "Recovered system proxy settings from a previous unexpected exit.",
+      "Recovered system proxy settings from a previous unexpected exit",
     navOverview: "Overview",
     navProxies: "Proxies",
     navConnections: "Connections",
@@ -291,7 +292,7 @@ export const catalog = {
     current: "当前",
     close: "关闭",
     installUpdate: "安装更新",
-    upToDate: "已是最新版本。",
+    upToDate: "已是最新版本",
     quiet: "静默",
     info: "信息",
     debug: "调试",
@@ -312,7 +313,8 @@ export const catalog = {
     process: "进程",
     rule: "规则",
     chain: "代理链",
-    updateAvailable: "有新版本可用。",
+    updateAvailable: "有新版本可用",
+    proxiesSwitchedFormat: "已切换至 %@",
     updateDialogTitle: "发现新版本",
     updateDialogMessageFormat: "发现新版本 %@，是否立即下载并安装更新？",
     updateDialogLater: "稍后",
@@ -327,7 +329,7 @@ export const catalog = {
     selectPlan: "选择套餐",
     dateUnknown: "—",
     unitMs: "毫秒",
-    systemProxyRecovered: "已恢复之前的系统代理设置。",
+    systemProxyRecovered: "已恢复之前的系统代理设置",
 
     languageSystem: "跟随系统",
     languageToggleShort: "EN",
@@ -350,7 +352,7 @@ export const catalog = {
     closeAll: "断开全部",
     signOut: "退出登录",
     updateRequiredPrefix: "需要更新",
-    recoveredProxyNotice: "已从上次异常退出自动恢复系统代理设置。",
+    recoveredProxyNotice: "已从上次异常退出自动恢复系统代理设置",
     navOverview: "概览",
     navProxies: "节点",
     navConnections: "连接",
@@ -566,12 +568,12 @@ const notices = {
     deviceLimitExceededNamed:
       "套餐「{planName}」已达设备数量上限，请先解绑旧设备或切换其他套餐。",
     planInactive: "当前套餐已失效或过期，请切换其他生效套餐。",
-    autoDisconnectedAccountDisabled: "当前账号状态异常，已自动断开连接。",
-    autoDisconnectedPlanExpired: "当前套餐已失效或过期，已自动断开连接。",
+    autoDisconnectedAccountDisabled: "当前账号状态异常，已自动断开连接",
+    autoDisconnectedPlanExpired: "当前套餐已失效或过期，已自动断开连接",
     autoDisconnectedQuotaExhausted:
-      "当前套餐「{planName}」与流量包流量已耗尽，已自动断开连接。",
+      "当前套餐「{planName}」与流量包流量已耗尽，已自动断开连接",
     autoDisconnectedDeviceUnbound:
-      "当前设备已从套餐「{planName}」解绑，已自动断开连接。",
+      "当前设备已从套餐「{planName}」解绑，已自动断开连接",
     tunHelperRequired: "增强模式需要先在设置中安装并启用系统网络服务。",
     invalidPortRange: "本地代理端口必须在 1024 到 65535 之间。",
     launchAtLoginFailed: "更新开机自动启动失败：{detail}",
@@ -588,6 +590,7 @@ const notices = {
     networkError: "网络请求失败：{detail}",
     invalidURL: "地址格式无效：{url}",
     invalidConfigYAML: "订阅配置格式无效，请稍后重新同步。",
+    proxySelectionFailed: "切换节点失败，请重试",
     kernelUnavailable: "核心网络组件缺失或不可用，请重新安装 Aurelix。",
     kernelNotReady: "网络服务启动超时，请稍后重试。",
     systemProxyFailed: "系统代理设置失败：{detail}",
@@ -609,13 +612,13 @@ const notices = {
     planInactive:
       "This plan is inactive or expired. Please switch to an active plan.",
     autoDisconnectedAccountDisabled:
-      "Disconnected automatically because your account is disabled.",
+      "Disconnected automatically because your account is disabled",
     autoDisconnectedPlanExpired:
-      "Disconnected automatically because your plan is inactive or expired.",
+      "Disconnected automatically because your plan is inactive or expired",
     autoDisconnectedQuotaExhausted:
-      'Disconnected automatically because data quota for "{planName}" and traffic packs is exhausted.',
+      'Disconnected automatically because data quota for "{planName}" and traffic packs is exhausted',
     autoDisconnectedDeviceUnbound:
-      'Disconnected automatically because this device was unbound from "{planName}".',
+      'Disconnected automatically because this device was unbound from "{planName}"',
     tunHelperRequired:
       "Enhanced Mode (TUN) requires the system network service to be installed and enabled in Settings.",
     invalidPortRange: "Local proxy port must be between 1024 and 65535.",
@@ -636,6 +639,7 @@ const notices = {
     invalidURL: "Invalid URL: {url}",
     invalidConfigYAML:
       "Subscription configuration is invalid. Please re-sync later.",
+    proxySelectionFailed: "Could not switch nodes. Please try again",
     kernelUnavailable:
       "Core networking component is missing. Please reinstall Aurelix.",
     kernelNotReady:

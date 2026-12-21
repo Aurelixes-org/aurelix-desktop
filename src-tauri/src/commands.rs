@@ -114,12 +114,13 @@ pub async fn proxies(controller: State<'_, AppController>) -> Result<Value, AppN
 pub async fn select_proxy(
     app: AppHandle,
     controller: State<'_, AppController>,
+    plan_id: Uuid,
     group: String,
     node: String,
-) -> Result<(), AppNotice> {
+) -> Result<crate::state::ProxySelection, AppNotice> {
     controller.available()?;
     let mut runtime = controller.runtime.lock().await;
-    runtime.select(&app, group, node).await
+    runtime.select(&app, plan_id, group, node).await
 }
 
 #[tauri::command]

@@ -7,6 +7,15 @@ use uuid::Uuid;
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct Favorite { pub group: String, pub node: String }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxySelection {
+    pub plan_id: Uuid,
+    pub group: String,
+    pub node: String,
+    pub revision: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all="camelCase")]
 pub struct Preferences {

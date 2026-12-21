@@ -662,7 +662,7 @@ progress::-webkit-progress-value {
   background: var(--color-paper);
   border: 1px solid var(--color-rule);
   cursor: pointer;
-  transition: border-color var(--dur-short), background var(--dur-short);
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
 .node-card:hover {
@@ -670,8 +670,8 @@ progress::-webkit-progress-value {
 }
 
 .node-card.selected {
-  border-color: rgba(194, 239, 116, 0.6);
-  background: rgba(194, 239, 116, 0.08);
+  border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-rule));
+  background-color: color-mix(in srgb, var(--color-accent) 8%, var(--color-paper));
 }
 
 .node-top,
@@ -680,6 +680,60 @@ progress::-webkit-progress-value {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.node-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.node-check,
+.proxy-switch-toast svg {
+  flex-shrink: 0;
+  color: var(--color-accent);
+}
+
+.proxies-page {
+  position: relative;
+}
+
+.proxy-toast-region {
+  position: absolute;
+  inset: auto 14px 16px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.proxy-switch-toast {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 7px 13px;
+  border: 1px solid var(--color-rule-2);
+  border-radius: 9999px;
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: 12px;
+  animation: proxy-toast 1800ms ease-out both;
+}
+
+.proxy-switch-toast span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes proxy-toast {
+  0%, 100% { opacity: 0; }
+  8%, 92% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-card { transition: none; }
 }
 
 .node-name {

@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::{
     image::Image,
-    menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
@@ -22,9 +22,16 @@ const MAX_QUICK_NODES: usize = 20;
 const APP_ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
+#[derive(Clone)]
+struct NodeAction {
+    plan_id: uuid::Uuid,
+    choice: Favorite,
+    item: CheckMenuItem<tauri::Wry>,
+}
+
 pub struct TrayLabels {
     labels: Mutex<BTreeMap<String, String>>,
-    node_actions: Mutex<BTreeMap<String, Favorite>>,
+    node_actions: Mutex<BTreeMap<String, NodeAction>>,
     last_speed: Mutex<Option<Instant>>,
 }
 
@@ -183,16 +190,46 @@ pub fn refresh(app: &AppHandle, runtime: &Runtime) {
         }
     }
 
-    if let Ok(menu) = build_menu(app, runtime, &store) {
-        let _ = tray.set_menu(Some(menu));
+    match build_menu(app, runtime, &store) {
+        Ok((menu, actions)) => match tray.set_menu(Some(menu)) {
+            Ok(()) => {
+                if let Ok(mut guard) = store.node_actions.lock() { *guard = actions; }
+            }
+            Err(error) => aurelix_shared::diag_error!("tray", "install tray menu failed: {error}"),
+        },
+        Err(error) => aurelix_shared::diag_error!("tray", "build tray menu failed: {error}"),
     }
+}
+
+pub fn refresh_node_checks(app: &AppHandle, runtime: &Runtime, group: &str) {
+    let Some(store) = app.try_state::<TrayLabels>() else { return; };
+    let Some(current) = runtime.proxy_groups.iter().find(|selection| selection.name == group) else { return; };
+    let actions = store.node_actions.lock().map(|entries| entries.iter()
+        .filter(|(_, action)| action.choice.group == group && Some(action.plan_id) == runtime.state.prefs.active_plan_id)
+        .map(|(id, action)| (id.starts_with("tray_quick_"), action.clone())).collect::<Vec<_>>());
+    let Ok(actions) = actions else { return; };
+    if runtime.primary_proxy_group().is_some_and(|primary| primary.name == group)
+        && current.now.as_ref().is_some_and(|node| !actions.iter().any(|(quick, action)| *quick && &action.choice.node == node))
+    {
+        refresh(app, runtime);
+        return;
+    }
+    for (_, action) in actions {
+        if let Err(error) = action.item.set_checked(current.now.as_ref() == Some(&action.choice.node)) {
+            aurelix_shared::diag_error!("tray", "update node checkmark failed: {error}");
+        }
+    }
+}
+
+fn node_action_id(prefix: &str, plan_id: uuid::Uuid, group: &str, node: &str) -> String {
+    format!("tray_{prefix}_{plan_id}_{}:{group}{node}", group.len())
 }
 
 fn build_menu(
     app: &AppHandle,
     runtime: &Runtime,
     store: &TrayLabels,
-) -> tauri::Result<Menu<tauri::Wry>> {
+) -> tauri::Result<(Menu<tauri::Wry>, BTreeMap<String, NodeAction>)> {
     let menu = Menu::new(app)?;
     let mut node_map = BTreeMap::new();
 
@@ -313,48 +350,39 @@ fn build_menu(
         .build()?;
         menu.append(&mode_menu)?;
 
-        if !state.prefs.favorites.is_empty() {
+        if let Some(plan_id) = state.prefs.active_plan_id {
             let mut fav_builder =
                 SubmenuBuilder::with_id(app, "tray_favorites", store.get("menuFavoriteNodes"));
-            for (idx, fav) in state.prefs.favorites.iter().enumerate() {
-                let id = format!("tray_fav_{idx}");
-                let checked = state
-                    .prefs
-                    .selected
-                    .get(&fav.group)
-                    .is_some_and(|n| n == &fav.node);
+            for fav in &state.prefs.favorites {
+                let Some(group) = runtime.proxy_groups.iter().find(|group| group.name == fav.group && group.members.contains(&fav.node)) else { continue; };
+                let id = node_action_id("fav", plan_id, &fav.group, &fav.node);
                 let label = format!("{} ({})", ProxyRegionFlag::display_name(&fav.node), fav.group);
-                let item = CheckMenuItemBuilder::with_id(&id, label)
-                    .checked(checked)
+                let item = CheckMenuItemBuilder::with_id(id.clone(), label)
+                    .checked(group.now.as_ref() == Some(&fav.node))
                     .build(app)?;
                 fav_builder = fav_builder.item(&item);
-                node_map.insert(id, fav.clone());
+                node_map.insert(id, NodeAction { plan_id, choice: fav.clone(), item });
             }
-            menu.append(&fav_builder.build()?)?;
-        }
+            if !node_map.is_empty() { menu.append(&fav_builder.build()?)?; }
 
-        if !runtime.quick_nodes.is_empty() {
-            let group_name = &runtime.quick_nodes[0].group;
-            let mut quick_builder = SubmenuBuilder::with_id(
-                app,
-                "tray_quick_nodes",
-                format_template(&store.get("menuQuickNodeFormat"), group_name),
-            );
-            for (idx, entry) in runtime.quick_nodes.iter().take(MAX_QUICK_NODES).enumerate() {
-                let id = format!("tray_quick_{idx}");
-                let checked = state
-                    .prefs
-                    .selected
-                    .get(&entry.group)
-                    .is_some_and(|n| n == &entry.node);
-                let label = ProxyRegionFlag::display_name(&entry.node);
-                let item = CheckMenuItemBuilder::with_id(&id, label)
-                    .checked(checked)
-                    .build(app)?;
-                quick_builder = quick_builder.item(&item);
-                node_map.insert(id, entry.clone());
+            if let Some(group) = runtime.primary_proxy_group().filter(|group| !group.members.is_empty()) {
+                let mut quick_builder = SubmenuBuilder::with_id(
+                    app, "tray_quick_nodes", format_template(&store.get("menuQuickNodeFormat"), &group.name),
+                );
+                let mut nodes = group.members.iter().take(MAX_QUICK_NODES).collect::<Vec<_>>();
+                if let Some(current) = group.now.as_ref().filter(|node| !nodes.contains(node)) {
+                    nodes.push(current);
+                }
+                for node in nodes {
+                    let id = node_action_id("quick", plan_id, &group.name, node);
+                    let item = CheckMenuItemBuilder::with_id(id.clone(), ProxyRegionFlag::display_name(node))
+                        .checked(group.now.as_ref() == Some(node)).build(app)?;
+                    quick_builder = quick_builder.item(&item);
+                    let choice = Favorite { group: group.name.clone(), node: node.clone() };
+                    node_map.insert(id, NodeAction { plan_id, choice, item });
+                }
+                menu.append(&quick_builder.build()?)?;
             }
-            menu.append(&quick_builder.build()?)?;
         }
 
         let sync_item =
@@ -369,11 +397,7 @@ fn build_menu(
         menu.append(&quit)?;
     }
 
-    if let Ok(mut guard) = store.node_actions.lock() {
-        *guard = node_map;
-    }
-
-    Ok(menu)
+    Ok((menu, node_map))
 }
 
 fn handle_menu_event(app: AppHandle, id: String) {
@@ -449,6 +473,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
             };
             tauri::async_runtime::spawn(async move {
                 let controller = app.state::<AppController>();
+                if controller.available().is_err() { return; }
                 let mut runtime = controller.runtime.lock().await;
                 let changes = Changes {
                     mode: Some(mode),
@@ -456,7 +481,10 @@ fn handle_menu_event(app: AppHandle, id: String) {
                 };
                 if let Err(err) = runtime.preferences(&app, changes).await {
                     aurelix_shared::diag_error!("tray", "switch mode failed: {err:?}");
-                    let _ = app.emit("notice", err);
+                    refresh(&app, &runtime);
+                    if let Err(error) = app.emit("notice", err) {
+                        aurelix_shared::diag_error!("tray", "emit mode switch error failed: {error}");
+                    }
                 }
             });
         }
@@ -512,13 +540,18 @@ fn handle_menu_event(app: AppHandle, id: String) {
             let target = app
                 .try_state::<TrayLabels>()
                 .and_then(|s| s.node_actions.lock().ok().and_then(|m| m.get(&id).cloned()));
-            if let Some(fav) = target {
+            if let Some(action) = target {
                 tauri::async_runtime::spawn(async move {
                     let controller = app.state::<AppController>();
+                    if controller.available().is_err() { return; }
                     let mut runtime = controller.runtime.lock().await;
-                    if let Err(err) = runtime.select(&app, fav.group, fav.node).await {
-                        aurelix_shared::diag_error!("tray", "select favorite node failed: {err:?}");
-                        let _ = app.emit("notice", err);
+                    let Favorite { group, node } = action.choice;
+                    if let Err(err) = runtime.select(&app, action.plan_id, group.clone(), node).await {
+                        aurelix_shared::diag_error!("tray", "select tray node failed: {err:?}");
+                        refresh_node_checks(&app, &runtime, &group);
+                        if let Err(error) = app.emit("notice", err) {
+                            aurelix_shared::diag_error!("tray", "emit node switch error failed: {error}");
+                        }
                     }
                 });
             }
