@@ -32,12 +32,14 @@ function Hero({plans}:{plans:Plan[]}){
  <button className="compact" onClick={()=>run(async()=>{const p=s?.port??7890;const host="127.0.0.1:"+p;const windows=os?.toLowerCase().includes("windows");const text=windows?`$env:HTTP_PROXY="http://${host}"; $env:HTTPS_PROXY="http://${host}"; $env:ALL_PROXY="socks5://${host}"`:`export http_proxy=http://${host} https_proxy=http://${host} all_proxy=socks5://${host}`;await command("clipboard",{text});setCopied(true)})}>{copied?<Check size={14}/>:<Terminal size={14}/>}{copied?t.overviewTerminalProxyCopied:t.overviewTerminalProxyCopy}</button></div>
  {onboarding&&<Dialog title={t.tunPromptTitle} description={t.tunPromptMessage} close={()=>setOnboarding(false)}>{([false,true] as const).map(tun=><button key={String(tun)} className={tun?"primary":""} onClick={()=>{setOnboarding(false);run(()=>connect(tun))}}>{tun?t.tunPromptInstallAndConnect:t.tunPromptUseSystemProxy}</button>)}</Dialog>}</Panel>
 }
-function AccountCard({account}:{account:Account}){
+function AccountCard({account,plans}:{account:Account;plans:Plan[]}){
  const {t}=useCopy(),action=useAction(),devices=useAccount(s=>s.devices),device=useApp(s=>s.device);
+ const activeMembershipIds=new Set(plans.map(p=>p.membershipId));
+ const boundDeviceCount=new Set(devices.filter(d=>d.membershipId!=null && activeMembershipIds.has(d.membershipId)).map(d=>d.hwid)).size;
  return <Panel><header className="section-head"><h2>{t.accountSectionTitle}</h2><button className="compact" disabled={action.busy} onClick={()=>void action.run(refresh)}>{action.busy?<Spinner/>:<RefreshCw size={13}/>} {action.busy?t.refreshing:t.refresh}</button></header>
  <div className="inline"><strong>{account.user.email}</strong><span className={"badge "+(account.user.status==="active"?"green":"")}>{account.user.status==="active"?t.accountStatusActive:t.accountDisabledStatus}</span></div>
  <p className="mono">{t.accountUserIdPrefix} · {account.user.id}</p>
- <div className="metadata">{[[t.accountBoundDevices,devices.length],[t.accountThisDevice,device?.deviceName??t.notAvailable],[t.accountSubscriptionCredential,account.subscription?t.accountCredentialActive:t.accountCredentialNotIssued]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div></Panel>
+ <div className="metadata">{[[t.accountBoundDevices,boundDeviceCount],[t.accountThisDevice,device?.deviceName??t.notAvailable],[t.accountSubscriptionCredential,account.subscription?t.accountCredentialActive:t.accountCredentialNotIssued]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div></Panel>
 }
 function Progress({used,total,label}:{used:bigint;total:bigint;label:string}){
  const percent=total>0n?Number(10000n*used/total)/100:0;
@@ -72,5 +74,5 @@ function Plans({account,plans}:{account:Account;plans:Plan[]}){
 export function OverviewView(){
  const account=useAccount(s=>s.account);if(!account)return null;
  const plans=account.memberships.filter(active);
- return <Page title="navOverview"><Upgrade/><Hero plans={plans}/><AccountCard account={account}/><Plans account={account} plans={plans}/></Page>
+ return <Page title="navOverview"><Upgrade/><Hero plans={plans}/><AccountCard account={account} plans={plans}/><Plans account={account} plans={plans}/></Page>
 }

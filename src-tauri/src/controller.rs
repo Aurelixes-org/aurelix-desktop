@@ -337,7 +337,7 @@ impl Runtime {
     pub async fn unbind(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
         let auth=app.state::<Auth>();
         let devices:DeviceList=decode(auth.session.devices().await?)?;
-        if self.state.running && devices.devices.iter().any(|d|d.id==id && d.is_current && (d.membership_id.is_none() || d.membership_id==self.state.prefs.active_plan_id)){self.stop(app).await?;}
+        if self.state.running && devices.devices.iter().any(|d|d.id==id && d.is_current && d.membership_id.is_some() && d.membership_id==self.state.prefs.active_plan_id){self.stop(app).await?;}
         auth.session.unbind_device(id).await?;
         self.review(app).await?;
         Ok(())

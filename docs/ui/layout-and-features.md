@@ -108,7 +108,7 @@ Top bar: Page title (`Overview` / `概览`). Scrollable stack (`max-width: 920px
    - Header: `ACCOUNT` / `账号信息` + compact `Refresh` / `刷新` button (with spinner; after refreshing, immediately runs `evaluateActiveConnectionPolicyNow()` if connected).
    - User email + status pill (`ACTIVE` / `正常`) + monospaced `User ID: <id>`.
    - 3-column metadata strip:
-     - `Bound Devices` / `已绑定设备`: count
+     - `Bound Devices` / `已绑定设备`: count of unique physical devices (`hwid` deduplicated) bound to currently active memberships (`membershipId != null` and in active memberships)
      - `Current Device` / `当前设备`: machine hostname
      - `Credential` / `订阅凭证`: `Active` / `已就绪` (or `Not Issued` / `未签发`)
 4. **Plan & Traffic Card**:
