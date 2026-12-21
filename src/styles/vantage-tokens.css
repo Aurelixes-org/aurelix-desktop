@@ -10,7 +10,7 @@
   --space-2xl: 64px;
   --space-3xl: 96px;
   --space-4xl: 144px;
-  --font-body: 'Geologica', 'Noto Sans SC', sans-serif;
+  --font-body: 'Geologica', 'Noto Sans SC', system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   --font-display: var(--font-body);
   --font-code: ui-monospace, SFMono-Regular, Consolas, monospace;
   --gateway-background: #000000;

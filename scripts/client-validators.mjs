@@ -22,7 +22,7 @@ writeFileSync(
     })
     .replace(
       /^/,
-      'import formatsModule from "ajv-formats/dist/formats.js";\nimport unicodeModule from "ajv/dist/runtime/ucs2length.js";\n',
+      'import * as formatsRaw from "ajv-formats/dist/formats.js";\nimport * as unicodeRaw from "ajv/dist/runtime/ucs2length.js";\nconst formatsModule = formatsRaw.fullFormats ? formatsRaw : formatsRaw.default;\nconst unicodeModule = typeof unicodeRaw.default === "function" ? unicodeRaw : (unicodeRaw.default ?? unicodeRaw);\n',
     ),
 );
 
