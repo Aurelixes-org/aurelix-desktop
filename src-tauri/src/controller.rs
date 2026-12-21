@@ -105,11 +105,11 @@ impl Runtime {
         if let Some(k)=self.kernel.as_ref().filter(|_|enabled){self.connections=Some(kernel::subscribe(app,k,Channel::Connections));}
     }
     pub async fn stop(&mut self,app:&AppHandle)->Result<(),AppNotice>{
-        diag_info!("kernel","stopping connection (tun={}, system_proxy={})",self.state.tun,self.state.system_proxy);
+        diag_info!("kernel","stopping connection (tun={}, system_proxy={}, helper={})",self.state.tun,self.state.system_proxy,matches!(self.kernel,Some(Kernel::Helper)));
         self.cancel_streams();
         let proxy=platform::restore_proxy(&self.dir);
         if proxy.is_ok(){self.state.system_proxy=false;}
-        let helper=if self.state.tun || self.state.helper_installed {
+        let helper=if matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun || self.state.helper_installed {
             Helper::call(Request::StopMihomo).await.map(|_|())
         }else{Ok(())};
         if helper.is_ok(){self.state.tun=false;}
@@ -168,9 +168,20 @@ impl Runtime {
         if let Some(proxy)=system{next.preferred_system_proxy=proxy;}
         if !next.preferred_system_proxy && !next.preferred_tun{next.preferred_system_proxy=true;}
         next.active_plan_id=Some(id);
-        if next.preferred_tun && Helper::call(Request::Status).await.is_err(){return Err(AppNotice::TunHelperRequired)}
+        let helper_available=Helper::call(Request::Status).await.is_ok();
+        self.state.helper_installed=helper_available;
+        let effective_tun=if next.preferred_tun && !helper_available{
+            if tun==Some(true){return Err(AppNotice::TunHelperRequired)}
+            diag_warn!("connect","helper unavailable; downgrading connection to system proxy only");
+            false
+        }else{next.preferred_tun};
+        let mut effective_prefs=next.clone();
+        effective_prefs.preferred_tun=effective_tun;
+        if !effective_prefs.preferred_tun && !effective_prefs.preferred_system_proxy{
+            effective_prefs.preferred_system_proxy=true;
+        }
         if self.state.running{self.stop(app).await?}
-        let start=self.start(app,&next,&profile.yaml).await;
+        let start=self.start(app,&effective_prefs,&profile.yaml).await;
         if let Err(e)=start{
             if let Err(cleanup)=self.stop(app).await{let _=app.emit("notice",cleanup);}
             return Err(e)
@@ -185,19 +196,34 @@ impl Runtime {
         self.quick_nodes=MihomoYAMLProxyParser::parse(source).ok().and_then(|p|p.groups.into_iter().find(|g|g.kind.eq_ignore_ascii_case("select")))
             .map(|g|g.proxies.into_iter().map(|node|Favorite{group:g.name.clone(),node}).collect()).unwrap_or_default();
     }
+    fn ensure_writable_cache_db(&self){
+        let cache=self.dir.join("cache.db");
+        if !cache.exists(){return;}
+        let writable=fs::OpenOptions::new().write(true).open(&cache).is_ok();
+        if !writable{
+            diag_warn!("kernel","removing non-writable user cache.db at {}",cache.display());
+            if let Err(e)=fs::remove_file(&cache){
+                diag_warn!("kernel","failed to remove non-writable cache.db: {e}");
+            }
+        }
+    }
     async fn start(&mut self,app:&AppHandle,prefs:&Preferences,profile:&str)->Result<(),AppNotice>{
-        if prefs.preferred_tun{
-            diag_info!("kernel","starting helper kernel (TUN mode) port={}",prefs.port);
-            self.state.tun=true;self.state.helper_installed=true;
-            Helper::call(Request::StartMihomo(kernel::options(profile,prefs))).await?;
+        let use_helper=self.state.helper_installed || prefs.preferred_tun;
+        if use_helper{
+            diag_info!("kernel","starting helper kernel (tun={}) port={}",prefs.preferred_tun,prefs.port);
+            Helper::call(Request::StartMihomo(kernel::options(profile,prefs,prefs.preferred_tun))).await?;
+            self.state.helper_installed=true;
+            self.state.tun=prefs.preferred_tun;
             self.kernel=Some(Kernel::Helper);
         }else{
             diag_info!("kernel","starting user kernel port={}",prefs.port);
             platform::ensure_geodata(app,&self.dir);
+            self.ensure_writable_cache_db();
             let endpoint=platform::write_config(profile,prefs,&self.dir)?;
             let sidecar=platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?;
             self.process.start(&sidecar,&self.dir,&self.dir.join("runtime.yaml")).map_err(|e|{diag_error!("kernel","process.start failed: {e}");AppNotice::KernelUnavailable})?;
             self.kernel=Some(Kernel::User(endpoint.clone()));
+            self.state.tun=false;
             MihomoClient{endpoint}.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
         }
         self.apply_selections(profile,prefs).await?;
@@ -235,11 +261,29 @@ impl Runtime {
         if self.state.running{
             let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
             if toggle && !next.preferred_tun && !next.preferred_system_proxy {self.stop(app).await?;}
-            else if next.preferred_tun!=self.state.tun || previous.port!=next.port{
+            else if previous.port!=next.port{
                 let source=self.profile(id)?.yaml;
-                if next.preferred_tun && Helper::call(Request::Status).await.is_err(){return Err(AppNotice::TunHelperRequired)}
+                let helper_available=Helper::call(Request::Status).await.is_ok();
+                self.state.helper_installed=helper_available;
+                if next.preferred_tun && !helper_available{return Err(AppNotice::TunHelperRequired)}
                 self.stop(app).await?;
-                if let Err(e)=self.start(app,&next,&source).await{self.stop(app).await?;return Err(e)}
+                if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
+            }else if next.preferred_tun!=self.state.tun{
+                if let Some(k @ Kernel::Helper)=self.kernel.clone(){
+                    diag_info!("kernel","hot-switching TUN to {} on running helper kernel",next.preferred_tun);
+                    k.set_tun(next.preferred_tun).await?;
+                    self.state.tun=next.preferred_tun;
+                    if next.preferred_system_proxy!=self.state.system_proxy{
+                        if next.preferred_system_proxy{platform::enable_proxy(&self.dir,next.port)?;}else{platform::restore_proxy(&self.dir)?;}
+                        self.state.system_proxy=next.preferred_system_proxy;
+                    }
+                }else{
+                    let source=self.profile(id)?.yaml;
+                    if next.preferred_tun && Helper::call(Request::Status).await.is_err(){return Err(AppNotice::TunHelperRequired)}
+                    self.state.helper_installed=true;
+                    self.stop(app).await?;
+                    if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
+                }
             }else{
                 if next.allow_lan!=previous.allow_lan || next.mode!=previous.mode || next.log_level!=previous.log_level{
                     let source=self.profile(id)?.yaml;

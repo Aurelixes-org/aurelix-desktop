@@ -57,14 +57,13 @@ impl MihomoConfigBuilder<'_> {
             serde_yaml::to_value(self.mode).map_err(|_| AppNotice::InvalidConfigYAML)?,
         );
         map.insert("log-level".into(), self.log_level.into());
-        let tun = if self.tun {
-            "{enable: true, stack: system, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: ['any:53', 'tcp://any:53']}"
-        } else {
-            "{enable: false}"
-        };
+        let tun = format!(
+            "{{enable: {}, stack: system, auto-route: true, auto-detect-interface: true, strict-route: true, dns-hijack: ['any:53', 'tcp://any:53']}}",
+            self.tun
+        );
         map.insert(
             "tun".into(),
-            serde_yaml::from_str(tun).map_err(|_| AppNotice::InvalidConfigYAML)?,
+            serde_yaml::from_str(&tun).map_err(|_| AppNotice::InvalidConfigYAML)?,
         );
         if self.tun
             && map
@@ -132,8 +131,30 @@ mod tests {
         assert!(config.get("secret").is_none());
         assert!(config.get("port").is_none());
         assert!(config.get("socks-port").is_none());
+        assert_eq!(config["tun"]["enable"].as_bool(), Some(true));
         assert_eq!(config["tun"]["dns-hijack"][1], "tcp://any:53");
         assert_eq!(config["dns"]["enable"].as_bool(), Some(true));
+
+        let disabled_tun_builder = MihomoConfigBuilder {
+            port: 7890,
+            allow_lan: false,
+            mode: ProxyMode::Rule,
+            log_level: "info",
+            controller: LocalController::Pipe(r"\\.\pipe\test"),
+            tun: false,
+        };
+        let disabled_yaml = disabled_tun_builder.build("proxies: []").unwrap();
+        let disabled_cfg: Value = serde_yaml::from_str(&disabled_yaml).unwrap();
+        assert_eq!(disabled_cfg["tun"]["enable"].as_bool(), Some(false));
+        assert_eq!(disabled_cfg["tun"]["stack"], "system");
+        assert_eq!(disabled_cfg["tun"]["auto-route"].as_bool(), Some(true));
+        assert_eq!(
+            disabled_cfg["tun"]["auto-detect-interface"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(disabled_cfg["tun"]["strict-route"].as_bool(), Some(true));
+        assert_eq!(disabled_cfg["tun"]["dns-hijack"][0], "any:53");
+        assert_eq!(disabled_cfg["tun"]["dns-hijack"][1], "tcp://any:53");
     }
     #[test]
     fn offline_profile() {

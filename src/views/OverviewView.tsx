@@ -11,26 +11,28 @@ function active(p:Plan){const stateOk=p.serviceState?["active","limited","prepar
 function currentPlanName(p:Plan,locale:string){return (locale==="en"&&p.planNameEn)||p.planName}
 function Hero({plans}:{plans:Plan[]}){
  const {t}=useCopy(),s=useApp(s=>s.desktop),os=useApp(s=>s.device?.osVersion),groups=useProxies(s=>s.groups);
- const action=useAction(),[onboarding,setOnboarding]=useState(false),[copied,setCopied]=useState(false);
+ const action=useAction(),subAction=useAction(),copyAction=useAction(),[onboarding,setOnboarding]=useState(false),[copied,setCopied]=useState(false);
  useEffect(()=>{if(copied){const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer)}},[copied]);
  const id=plans.find(p=>p.membershipId===s?.activePlanId)?.membershipId??plans[0]?.membershipId;
  const selected=groups[0]&&(s?.selected[groups[0].name]??groups[0].proxies[0]);
- const busy=!s||s.busy||action.busy;
+ const mainBusy=!s||s.busy||action.busy;
+ const toggleBusy=mainBusy||subAction.busy;
  async function connect(tun?:boolean){
   if(!id)throw {kind:"noActivePlan"};
   if(tun===true)await command("helper_install",{install:true});
   if(tun!==undefined)await preferences({onboarded:true});
   await command("connect",{id,...(tun===undefined?{}:{tun,systemProxy:!tun})});
  }
- const run=(work:()=>Promise<unknown>)=>{void action.run(work)};
- return <Panel className="hero"><div className="hero-main"><StatusIcon running={s?.running??false}/><div className="grow"><div className="inline"><h2>{t[statusLabel(s,false)]}</h2><span className={"badge "+(s?.running?"green":"")}>{busy?(s?.running?t.lifecycleStopping:t.lifecycleStarting):(s?.running?t.overviewOnlineBadge:t.overviewIdleBadge)}</span></div><p>{s?.mode==="direct"?t.overviewDirectModeSubtitle:selected?displayNode(selected):t.overviewNoNodeSelected}</p></div>
- <button className={s?.running?"danger":"primary"} disabled={busy} onClick={()=>{if(!id&&!s?.running){report({kind:"noActivePlan"});return}
+ const runMain=(work:()=>Promise<unknown>)=>{void action.run(work)};
+ const runSub=(work:()=>Promise<unknown>)=>{void subAction.run(work)};
+ return <Panel className="hero"><div className="hero-main"><StatusIcon running={s?.running??false}/><div className="grow"><div className="inline"><h2>{t[statusLabel(s,false)]}</h2><span className={"badge "+(s?.running?"green":"")}>{mainBusy?(s?.running?t.lifecycleStopping:t.lifecycleStarting):(s?.running?t.overviewOnlineBadge:t.overviewIdleBadge)}</span></div><p>{s?.mode==="direct"?t.overviewDirectModeSubtitle:selected?displayNode(selected):t.overviewNoNodeSelected}</p></div>
+ <button className={s?.running?"danger":"primary"} disabled={mainBusy} onClick={()=>{if(!id&&!s?.running){report({kind:"noActivePlan"});return}
  if(!s?.running&&!s?.onboarded&&!s?.helperInstalled){setOnboarding(true);return}
- run(()=>s?.running?command("disconnect"):connect())}}>{busy&&<Spinner/>}{s?.running?t.overviewDisconnect:t.overviewConnect}</button></div>
- <div className="hero-row"><Modes/><Rates/></div><div className="hero-row"><div className="inline"><Toggle label={t.overviewSystemProxyLabel} checked={Boolean(s?.running?s.systemProxy:s?.preferredSystemProxy)} disabled={busy} change={()=>run(()=>preferences({systemProxy:!(s?.running?s.systemProxy:s?.preferredSystemProxy)}))}/>
- <Toggle label={t.overviewTunModeLabel} checked={Boolean(s?.running?s.tun:s?.preferredTun)} disabled={busy} change={()=>run(async()=>{const enabled=!(s?.running?s.tun:s?.preferredTun);if(enabled&&!s?.helperInstalled)await command("helper_install",{install:true});await preferences({tun:enabled})})}/></div>
- <button className="compact" onClick={()=>run(async()=>{const p=s?.port??7890;const host="127.0.0.1:"+p;const windows=os?.toLowerCase().includes("windows");const text=windows?`$env:HTTP_PROXY="http://${host}"; $env:HTTPS_PROXY="http://${host}"; $env:ALL_PROXY="socks5://${host}"`:`export http_proxy=http://${host} https_proxy=http://${host} all_proxy=socks5://${host}`;await command("clipboard",{text});setCopied(true)})}>{copied?<Check size={14}/>:<Terminal size={14}/>}{copied?t.overviewTerminalProxyCopied:t.overviewTerminalProxyCopy}</button></div>
- {onboarding&&<Dialog title={t.tunPromptTitle} description={t.tunPromptMessage} close={()=>setOnboarding(false)}>{([false,true] as const).map(tun=><button key={String(tun)} className={tun?"primary":""} onClick={()=>{setOnboarding(false);run(()=>connect(tun))}}>{tun?t.tunPromptInstallAndConnect:t.tunPromptUseSystemProxy}</button>)}</Dialog>}</Panel>
+ runMain(()=>s?.running?command("disconnect"):connect())}}>{mainBusy&&<Spinner/>}{s?.running?t.overviewDisconnect:t.overviewConnect}</button></div>
+ <div className="hero-row"><Modes/><Rates/></div><div className="hero-row"><div className="inline"><Toggle label={t.overviewSystemProxyLabel} checked={Boolean(s?.running?s.systemProxy:s?.preferredSystemProxy)} disabled={toggleBusy} change={()=>runSub(()=>preferences({systemProxy:!(s?.running?s.systemProxy:s?.preferredSystemProxy)}))}/>
+ <Toggle label={t.overviewTunModeLabel} checked={Boolean(s?.running?s.tun:s?.preferredTun)} disabled={toggleBusy} change={()=>runSub(async()=>{const enabled=!(s?.running?s.tun:s?.preferredTun);if(enabled&&!s?.helperInstalled)await command("helper_install",{install:true});await preferences({tun:enabled})})}/></div>
+ <button className="compact" onClick={()=>void copyAction.run(async()=>{const p=s?.port??7890;const host="127.0.0.1:"+p;const windows=os?.toLowerCase().includes("windows");const text=windows?`$env:HTTP_PROXY="http://${host}"; $env:HTTPS_PROXY="http://${host}"; $env:ALL_PROXY="socks5://${host}"`:`export http_proxy=http://${host} https_proxy=http://${host} all_proxy=socks5://${host}`;await command("clipboard",{text});setCopied(true)})}>{copied?<Check size={14}/>:<Terminal size={14}/>}{copied?t.overviewTerminalProxyCopied:t.overviewTerminalProxyCopy}</button></div>
+ {onboarding&&<Dialog title={t.tunPromptTitle} description={t.tunPromptMessage} close={()=>setOnboarding(false)}>{([false,true] as const).map(tun=><button key={String(tun)} className={tun?"primary":""} onClick={()=>{setOnboarding(false);runMain(()=>connect(tun))}}>{tun?t.tunPromptInstallAndConnect:t.tunPromptUseSystemProxy}</button>)}</Dialog>}</Panel>
 }
 function AccountCard({account,plans}:{account:Account;plans:Plan[]}){
  const {t}=useCopy(),action=useAction(),devices=useAccount(s=>s.devices),device=useApp(s=>s.device);
@@ -49,7 +51,7 @@ function Devices({plan}:{plan:Plan}){
  const {t,locale}=useCopy(),[open,setOpen]=useState(false),[target,setTarget]=useState<BoundDevice|null>(null),action=useAction(),devices=useAccount(s=>s.devices).filter(d=>d.membershipId===plan.membershipId);
  const count=plan.boundDeviceCount??devices.length;
  return <div className="plan-devices"><button className="expand" aria-expanded={open} onClick={()=>setOpen(!open)}><Users size={14}/>{plan.deviceLimit?fmt(t.planDevicesLimitFormat,count,plan.deviceLimit):fmt(t.planDevicesUnlimitedFormat,count)}<ChevronDown className={open?"rotated":""} size={14}/></button>
- {open&&(devices.length===0?<p>{t.planDevicesEmpty}</p>:devices.map(d=><div className="device-row" key={d.id}><Laptop size={16}/><div className="grow"><strong>{d.deviceName}</strong> {d.isCurrent&&<small className="badge green">{t.accountThisDevice}</small>}<p>{fmt(t.settingsLastSeenFormat,date(d.lastSeenAt,locale,true))}</p></div><button className="danger compact" disabled={action.busy} onClick={()=>setTarget(d)}>{d.isCurrent?t.unbindCurrentDevice:t.unbindDevice}</button></div>))}
+ {open&&(devices.length===0?<p>{t.planDevicesEmpty}</p>:devices.map(d=><div className="device-row" key={d.id}><Laptop size={16}/><div className="grow"><strong>{d.deviceName}</strong> {d.isCurrent&&<small className="badge green">{t.accountThisDevice}</small>}<p>{fmt(t.settingsLastSeenFormat,date(d.lastSeenAt,locale,true))}</p></div><button className="danger compact" disabled={action.busy} onClick={()=>setTarget(d)}>{t.unbindDevice}</button></div>))}
  {target&&<Dialog title={target.isCurrent?t.unbindCurrentConfirmTitle:t.removeDeviceTitle} description={target.isCurrent?t.unbindCurrentConfirmMessage:target.deviceName} close={()=>setTarget(null)}><button onClick={()=>setTarget(null)}>{t.cancel}</button><button disabled={action.busy} className="danger" onClick={()=>void action.run(async()=>{await command("unbind_device",{id:target.id});setTarget(null);await refresh()})}>{t.unbindDevice}</button></Dialog>}</div>
 }
 function PlanCard({plan,packBalance}:{plan:Plan;packBalance:bigint}){

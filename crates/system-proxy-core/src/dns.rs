@@ -1,13 +1,82 @@
 //! DNS overrides run only in the privileged service. The journal stays in its
 //! private state directory, independently of the interactive user's proxy state.
 use super::*;
+#[cfg(any(windows, target_os = "linux"))]
 use std::process::Command;
+
+pub const TUN_DNS_IP: &str = "198.18.0.2";
+
+#[cfg(any(windows, target_os = "linux"))]
 fn output(program: &str, args: &[&str]) -> io::Result<String> {
     let output = Command::new(program).args(args).output()?;
     if !output.status.success() {
         return Err(io::Error::other(output.status.to_string()));
     }
     String::from_utf8(output.stdout).map_err(io::Error::other)
+}
+
+/// Parses `resolvectl dns` output and returns interface names that still reference `TUN_DNS_IP`.
+pub fn parse_stale_resolved_links(stdout: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    for line in stdout.lines() {
+        let Some((left, right)) = line.split_once(':') else {
+            continue;
+        };
+        if !right.split_whitespace().any(|ip| ip == TUN_DNS_IP) {
+            continue;
+        }
+        // Format: "Link 3 (eth0): 198.18.0.2"
+        if let Some(start) = left.find('(') {
+            if let Some(end) = left[start + 1..].find(')') {
+                let name = left[start + 1..start + 1 + end].trim();
+                if !name.is_empty() {
+                    links.push(name.to_owned());
+                }
+            }
+        }
+    }
+    links
+}
+
+/// Removes stale `nameserver 198.18.0.2` lines from a regular resolv.conf file.
+/// Returns `Ok(true)` if the file was modified.
+pub fn cleanup_stale_resolv_file(path: &Path) -> io::Result<bool> {
+    use std::io::Write;
+    let info = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if !info.file_type().is_file() {
+        return Ok(false);
+    }
+    let content = std::fs::read_to_string(path)?;
+    let mut changed = false;
+    let mut kept = Vec::new();
+    for line in content.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some("nameserver") && parts.next() == Some(TUN_DNS_IP) {
+            changed = true;
+            continue;
+        }
+        kept.push(line);
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let next = if kept.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", kept.join("\n"))
+    };
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut tmp = NamedTempFile::new_in(parent)?;
+    tmp.as_file().set_permissions(info.permissions())?;
+    tmp.write_all(next.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    let _ = sync_parent(path);
+    Ok(true)
 }
 #[cfg(target_os = "linux")]
 pub mod linux {
@@ -80,8 +149,25 @@ pub mod linux {
         };
         transaction::apply_all(&directory.join("tun_dns_snapshot.json"), &Resolver, changes)
     }
+    pub fn flush_cache() {
+        let _ = output("resolvectl", &["flush-caches"]);
+    }
     pub fn restore(directory: &Path) -> io::Result<()> {
-        transaction::restore_all(&directory.join("tun_dns_snapshot.json"), &Resolver)
+        let snapshot = directory.join("tun_dns_snapshot.json");
+        let snapshot_result = if snapshot.exists() {
+            transaction::restore_all(&snapshot, &Resolver)
+        } else {
+            Ok(())
+        };
+        // Fallback cleanup even if snapshot was missing or partial: revert any link still pointing to 198.18.0.2
+        if let Ok(dns_out) = output("resolvectl", &["dns"]) {
+            for link in parse_stale_resolved_links(&dns_out) {
+                let _ = output("resolvectl", &["revert", &link]);
+            }
+        }
+        let _ = cleanup_stale_resolv_file(Path::new(RESOLV));
+        flush_cache();
+        snapshot_result
     }
 }
 #[cfg(windows)]
@@ -158,7 +244,56 @@ pub mod windows {
             )],
         )
     }
+    pub fn flush_cache() {
+        let _ = output("ipconfig.exe", &["/flushdns"]);
+    }
     pub fn restore(directory: &Path) -> io::Result<()> {
-        transaction::restore_all(&directory.join("tun_dns_snapshot.json"), &Dns)
+        let snapshot = directory.join("tun_dns_snapshot.json");
+        let snapshot_result = if snapshot.exists() {
+            transaction::restore_all(&snapshot, &Dns)
+        } else {
+            Ok(())
+        };
+        // Fallback cleanup even if snapshot was missing: reset any active adapter still pointing to 198.18.0.2
+        let fallback_script = "$ErrorActionPreference='SilentlyContinue'; Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses -contains '198.18.0.2' } | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.InterfaceIndex -ResetServerAddresses }";
+        let _ = output(
+            "powershell.exe",
+            &["-NonInteractive", "-NoProfile", "-Command", fallback_script],
+        );
+        flush_cache();
+        snapshot_result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_stale_resolved_links_with_tun_dns() {
+        let sample = "\
+Global: 1.1.1.1
+Link 2 (eth0): 192.168.1.1
+Link 3 (aurelix-tun): 198.18.0.2
+Link 4 (wlan0): 198.18.0.2 8.8.8.8
+";
+        assert_eq!(
+            parse_stale_resolved_links(sample),
+            vec!["aurelix-tun".to_owned(), "wlan0".to_owned()]
+        );
+    }
+
+    #[test]
+    fn cleans_stale_resolv_file_without_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolv = dir.path().join("resolv.conf");
+        std::fs::write(&resolv, "nameserver 198.18.0.2\nnameserver 192.168.1.1\n").unwrap();
+        assert!(cleanup_stale_resolv_file(&resolv).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&resolv).unwrap(),
+            "nameserver 192.168.1.1\n"
+        );
+        // Second call is a no-op
+        assert!(!cleanup_stale_resolv_file(&resolv).unwrap());
     }
 }

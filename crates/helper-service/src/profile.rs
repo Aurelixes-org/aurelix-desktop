@@ -76,7 +76,7 @@ pub fn render(options:&StartOptions)->Result<String,AppNotice>{
 mod tests{
     use super::*;
     #[test] fn reconstructs_profile_and_pins_resource_locations(){
-        let options=StartOptions{profile:"proxies: [{name: node, type: vless, server: node.example, port: 443, uuid: test}]\nproxy-groups: [{name: Select, type: select, proxies: [node]}]\nrules: ['MATCH,Select']\nexternal-controller: 0.0.0.0:1234\nexternal-ui: /tmp/web".into(),port:7890,allow_lan:false,mode:aurelix_shared::ProxyMode::Rule,log_level:"info".into()};
+        let options=StartOptions{profile:"proxies: [{name: node, type: vless, server: node.example, port: 443, uuid: test}]\nproxy-groups: [{name: Select, type: select, proxies: [node]}]\nrules: ['MATCH,Select']\nexternal-controller: 0.0.0.0:1234\nexternal-ui: /tmp/web".into(),port:7890,allow_lan:false,mode:aurelix_shared::ProxyMode::Rule,log_level:"info".into(),tun:false};
         let cfg:Value=serde_yaml::from_str(&render(&options).unwrap()).unwrap();
         assert!(cfg.get("external-controller").is_none());assert!(cfg.get("external-ui").is_none());
         assert_eq!(cfg["proxy-groups"][0]["name"],"Select");

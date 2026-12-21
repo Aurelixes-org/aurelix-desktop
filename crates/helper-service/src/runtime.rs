@@ -1,4 +1,4 @@
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice};
 use helper_client::{read_frame,write_frame,Feed,Request,Response,StartOptions,Stream};
 use mihomo_core::{client::{Feed as CoreFeed,MihomoClient}, process::MihomoProcessManager,LocalController,MihomoConfigBuilder};
 use serde_json::{json,Value};
@@ -16,6 +16,8 @@ pub struct Runtime{
     client:MihomoClient,
     owner:Option<platform::Peer>,
     generation:watch::Sender<u64>,
+    tun_enabled:bool,
+    last_options:Option<StartOptions>,
 }
 fn io_notice(_:io::Error)->AppNotice{AppNotice::KernelUnavailable}
 pub fn atomic_file(path:&Path,data:&[u8])->io::Result<()>{
@@ -34,13 +36,16 @@ impl Runtime{
         platform::restore_dns(&home)?;
         let config=home.join("active.yaml");
         if config.exists(){process.recover(&exe,&config.canonicalize()?)?;fs::remove_file(&config)?;}
-        Ok(Self{home,exe,process,client:MihomoClient{endpoint},owner:None,generation:watch::channel(0).0})
+        Ok(Self{home,exe,process,client:MihomoClient{endpoint},owner:None,generation:watch::channel(0).0,tun_enabled:false,last_options:None})
     }
     fn config(&self)->PathBuf{self.home.join("active.yaml")}
     pub fn stop(&mut self)->Result<Value,AppNotice>{
-        platform::restore_dns(&self.home).map_err(|_|AppNotice::SystemProxyFailed{detail:String::new()})?;
+        if let Err(e)=platform::restore_dns(&self.home){
+            diag_warn!("helper","restore_dns during stop failed: {e}");
+        }
         self.process.stop().map_err(io_notice)?;
-        self.owner=None;self.generation.send_modify(|n|*n=n.wrapping_add(1));
+        self.owner=None;self.tun_enabled=false;self.last_options=None;
+        self.generation.send_modify(|n|*n=n.wrapping_add(1));
         match fs::remove_file(self.config()){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(io_notice(e))}
         Ok(json!({"running":false}))
     }
@@ -58,7 +63,7 @@ impl Runtime{
         let controller=LocalController::Unix(&socket);
         #[cfg(windows)]
         let controller=LocalController::Pipe(self.client.endpoint.to_str().ok_or(AppNotice::KernelUnavailable)?);
-        let builder=MihomoConfigBuilder{port:options.port,allow_lan:options.allow_lan,mode:options.mode,log_level:&options.log_level,tun:true,controller};
+        let builder=MihomoConfigBuilder{port:options.port,allow_lan:options.allow_lan,mode:options.mode,log_level:&options.log_level,tun:options.tun,controller};
         let built=builder.build(&profile)?;
         let mut config:Value=serde_yaml::from_str(&built).map_err(|_|AppNotice::InvalidConfigYAML)?;
         config["tun"]["device"]=json!(platform::TUN_DEVICE);
@@ -69,13 +74,18 @@ impl Runtime{
         let config=self.config();atomic_file(&config,&self.build(&options)?).map_err(io_notice)?;
         self.process.start_privileged(&self.exe,&self.home,&config).map_err(io_notice)?;
         self.owner=Some(peer);
+        let enable_tun=options.tun;
         let initialize=async{
             self.client.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
-            platform::takeover_dns(&self.home).map_err(|_|AppNotice::SystemProxyFailed{detail:String::new()})?;
+            if enable_tun{
+                platform::takeover_dns(&self.home).map_err(|e|{diag_error!("helper","takeover_dns failed: {e}");AppNotice::SystemProxyFailed{detail:String::new()}})?;
+            }
             Ok::<_,AppNotice>(())
         }.await;
         if let Err(err)=initialize{self.stop()?;return Err(err)}
-        Ok(json!({"running":true}))
+        self.tun_enabled=enable_tun;
+        self.last_options=Some(options);
+        Ok(json!({"running":true,"tun":enable_tun}))
     }
     async fn reload(&mut self,options:StartOptions)->Result<Value,AppNotice>{
         let config=self.config();let next=self.build(&options)?;
@@ -88,16 +98,61 @@ impl Runtime{
             if self.client.reload(file).await.is_err(){self.stop()?;}
             return Err(error)
         }
-        Ok(json!({"running":true}))
+        if options.tun && !self.tun_enabled{
+            platform::takeover_dns(&self.home).map_err(|e|{diag_error!("helper","takeover_dns during reload failed: {e}");AppNotice::SystemProxyFailed{detail:String::new()}})?;
+        }else if !options.tun && self.tun_enabled{
+            if let Err(e)=platform::restore_dns(&self.home){
+                diag_warn!("helper","restore_dns during reload failed: {e}");
+            }
+        }
+        self.tun_enabled=options.tun;
+        self.last_options=Some(options);
+        Ok(json!({"running":true,"tun":self.tun_enabled}))
+    }
+    async fn set_tun(&mut self,enable:bool)->Result<Value,AppNotice>{
+        if self.owner.is_none(){return Err(AppNotice::KernelNotReady)}
+        if self.tun_enabled==enable{return Ok(json!({"running":true,"tun":enable}))}
+        diag_info!("helper","hot-toggling TUN via PATCH /configs enable={enable}");
+        let body=json!({"tun":{"enable":enable}}).to_string().into_bytes();
+        match self.client.request(http::Method::PATCH,"/configs",body.into()).await{
+            Ok(_)=>{
+                if enable{
+                    if let Err(e)=platform::takeover_dns(&self.home){
+                        diag_error!("helper","takeover_dns after PATCH failed: {e}; reverting TUN");
+                        let revert=json!({"tun":{"enable":false}}).to_string().into_bytes();
+                        let _=self.client.request(http::Method::PATCH,"/configs",revert.into()).await;
+                        return Err(AppNotice::SystemProxyFailed{detail:String::new()});
+                    }
+                }else if let Err(e)=platform::restore_dns(&self.home){
+                    diag_warn!("helper","restore_dns after disabling TUN failed: {e}");
+                }
+                self.tun_enabled=enable;
+                if let Some(mut opts)=self.last_options.clone(){
+                    opts.tun=enable;
+                    if let Ok(bytes)=self.build(&opts){
+                        let _=atomic_file(&self.config(),&bytes);
+                    }
+                    self.last_options=Some(opts);
+                }
+                Ok(json!({"running":true,"tun":enable}))
+            }
+            Err(patch_err)=>{
+                diag_warn!("helper","PATCH /configs tun={enable} failed ({patch_err:?}), falling back to in-process PUT /configs reload");
+                let Some(mut opts)=self.last_options.clone() else{return Err(patch_err)};
+                opts.tun=enable;
+                self.reload(opts).await
+            }
+        }
     }
     async fn handle(&mut self,req:Request,peer:platform::Peer)->Result<Value,AppNotice>{
         self.reap()?;
         match req{
-            Request::Ping|Request::Status=>Ok(json!({"running":self.owner.is_some()})),
+            Request::Ping|Request::Status=>Ok(json!({"running":self.owner.is_some(),"tun":self.tun_enabled})),
             Request::StopMihomo=>self.stop(),
             Request::StartMihomo(options)=>self.start(options,peer).await,
             _ if self.owner.is_none()=>Err(AppNotice::KernelNotReady),
             Request::Reload(options)=>self.reload(options).await,
+            Request::SetTun{enable}=>self.set_tun(enable).await,
             req=>{
                 let (method,path,body)=match req{
                     Request::Version=>(http::Method::GET,"/version".to_owned(),Vec::new()),

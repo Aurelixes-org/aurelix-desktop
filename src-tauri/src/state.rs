@@ -16,7 +16,7 @@ pub struct Preferences {
     pub auto_updates:bool, pub onboarded:bool, pub debug_log:bool,
 }
 impl Default for Preferences{
-    fn default()->Self{Self{preferred_system_proxy:true, preferred_tun:false, mode:ProxyMode::Rule,
+    fn default()->Self{Self{preferred_system_proxy:true, preferred_tun:true, mode:ProxyMode::Rule,
         port:7890,allow_lan:false,log_level:"info".into(), active_plan_id:None,favorites:Vec::new(),
         selected:BTreeMap::new(),auto_updates:true,onboarded:false,debug_log:aurelix_shared::diag::default_enabled()}}
 }

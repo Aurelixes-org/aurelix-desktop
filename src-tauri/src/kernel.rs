@@ -41,6 +41,12 @@ impl Kernel{
             Self::Helper=>{Helper::call(Request::CloseConnections{id}).await?;}
         }Ok(())
     }
+    pub async fn set_tun(&self,enable:bool)->Result<(),AppNotice>{
+        match self{
+            Self::Helper=>Helper::call(Request::SetTun{enable}).await.map(|_|()),
+            Self::User(_)=>Err(AppNotice::TunHelperRequired),
+        }
+    }
     pub async fn reload(&self,profile:&str,prefs:&Preferences,dir:&std::path::Path)->Result<(),AppNotice>{
         match self{
             Self::User(endpoint)=>{
@@ -49,12 +55,12 @@ impl Kernel{
                 let config=dir.join("runtime.yaml");
                 MihomoClient{endpoint:endpoint.clone()}.reload(config.to_str().ok_or(AppNotice::InvalidConfigYAML)?).await
             }
-            Self::Helper=>Helper::call(Request::Reload(options(profile,prefs))).await.map(|_|()),
+            Self::Helper=>Helper::call(Request::Reload(options(profile,prefs,prefs.preferred_tun))).await.map(|_|()),
         }
     }
 }
-pub fn options(profile:&str,prefs:&Preferences)->StartOptions{
-    StartOptions{profile:profile.to_owned(),port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:prefs.log_level.clone()}
+pub fn options(profile:&str,prefs:&Preferences,tun:bool)->StartOptions{
+    StartOptions{profile:profile.to_owned(),port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:prefs.log_level.clone(),tun}
 }
 
 pub fn valid_selections(profile:&str,prefs:&Preferences)->Result<Vec<Favorite>,AppNotice>{

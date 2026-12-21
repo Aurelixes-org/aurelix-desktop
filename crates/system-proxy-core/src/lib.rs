@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(setting.0.get(), 8888);
     }
 }
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub mod dns;
 #[cfg(target_os = "linux")]
 pub mod linux;

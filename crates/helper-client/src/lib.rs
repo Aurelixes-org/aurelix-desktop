@@ -13,6 +13,8 @@ pub struct StartOptions{
     pub allow_lan:bool,
     pub mode:ProxyMode,
     pub log_level:String,
+    #[serde(default)]
+    pub tun:bool,
 }
 
 #[derive(Serialize,Deserialize,Copy,Clone,PartialEq,Eq)]
@@ -23,7 +25,7 @@ pub enum Feed{Traffic,Connections,Logs}
 #[serde(tag="command",rename_all="camelCase",deny_unknown_fields)]
 pub enum Request{
     Ping,Status,StartMihomo(StartOptions),Reload(StartOptions),StopMihomo,
-    Version,Proxies,SetMode{mode:ProxyMode},Select{group:String,node:String},CloseConnections{id:Option<Uuid>},Subscribe{feed:Feed}
+    Version,Proxies,SetMode{mode:ProxyMode},SetTun{enable:bool},Select{group:String,node:String},CloseConnections{id:Option<Uuid>},Subscribe{feed:Feed}
 }
 
 #[derive(Serialize,Deserialize)]
