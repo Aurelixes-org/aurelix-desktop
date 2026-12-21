@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+FILTER_TARGET=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target)
+      FILTER_TARGET="${2:-}"
+      shift 2
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
 dest="$(cd "$(dirname "$0")/.." && pwd)/src-tauri/binaries"
 mkdir -p "$dest"
 tmp=$(mktemp -d "$dest/.download.XXXXXX")
@@ -8,6 +22,13 @@ trap 'rm -rf "$tmp"' EXIT
 release=https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35
 
 while read -r platform triple format checksum; do
+  if [[ -n "$FILTER_TARGET" && "$triple" != "$FILTER_TARGET" && "$triple" != "${FILTER_TARGET}.exe" ]]; then
+    continue
+  fi
+  if [[ -s "$dest/aurelix-core-$triple" ]]; then
+    echo "[fetch-mihomo] Cached $dest/aurelix-core-$triple, skipping download."
+    continue
+  fi
   asset="mihomo-${platform}-v1.19.35"
   curl --fail --location --retry 3 "$release/$asset.$format" -o "$tmp/archive"
   if command -v sha256sum >/dev/null 2>&1; then

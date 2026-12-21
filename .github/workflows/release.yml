@@ -83,6 +83,9 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: verify
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
@@ -100,7 +103,7 @@ jobs:
       - run: cargo test --workspace
 
   build:
-    needs: [check-version, verify]
+    needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
     strategy:
       fail-fast: false
@@ -132,6 +135,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
 
       - name: Sync version into manifests
         shell: bash
@@ -166,9 +172,15 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Fetch Mihomo v1.19.35 sidecar binaries
+      - name: Cache aurelix-core (Mihomo v1.19.35) sidecar
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries/aurelix-core-*
+          key: aurelix-core-v1.19.35-${{ matrix.target }}
+
+      - name: Fetch aurelix-core (Mihomo v1.19.35) sidecar for target
         shell: bash
-        run: bash scripts/fetch-mihomo.sh
+        run: bash scripts/fetch-mihomo.sh --target "${{ matrix.target }}"
 
       - name: Build Tauri bundles
         shell: bash
@@ -200,7 +212,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [check-version, build]
+    needs: [check-version, verify, build]
     if: needs.check-version.outputs.should_release == 'true'
     runs-on: ubuntu-22.04
     steps:
