@@ -8,7 +8,7 @@ export type Mode = "rule" | "global" | "direct";
 export interface DesktopState {
   recoveredProxy?:boolean; running:boolean; busy:boolean; systemProxy:boolean; tun:boolean; preferredSystemProxy:boolean; preferredTun:boolean;
   mode:Mode; port:number; allowLan:boolean; logLevel:string; helperInstalled:boolean; activePlanId:string|null;
-  favorites:Array<{group:string;node:string}>; autoUpdates:boolean; selected:Record<string,string>; onboarded:boolean; activePlanName?:string|null;
+  favorites:Array<{group:string;node:string}>; autoUpdates:boolean; selected:Record<string,string>; onboarded:boolean; debugLog?:boolean; activePlanName?:string|null;
 }
 export interface Device { deviceName:string; hwid:string; arch:string; osVersion:string; appVersion:string }
 export interface ProxyNode {name:string;type:string;server:string;port:number}
@@ -30,14 +30,20 @@ export function clearSession(){
  useAccount.setState({account:null,devices:[]});useProxies.setState({proxies:[],groups:[],pings:{}});
  useLogs.setState({entries:[]});useConnections.setState({connections:[],uploadTotal:0,downloadTotal:0});useTraffic.setState({up:0,down:0,history:[]});
 }
+function isDiagEnabled(){return useApp.getState().desktop?.debugLog ?? import.meta.env.DEV}
+export function diagInfo(scope:string,...args:unknown[]){if(isDiagEnabled())console.info(`[aurelix][${scope}]`,...args)}
+export function diagWarn(scope:string,...args:unknown[]){if(isDiagEnabled())console.warn(`[aurelix][${scope}]`,...args)}
+export function diagError(scope:string,...args:unknown[]){if(isDiagEnabled())console.error(`[aurelix][${scope}]`,...args)}
 export function report(error:unknown){
+ diagError("app",error);
  const kind=(error as AppNotice)?.kind;
  if(kind==="tokenReuseDetected"||kind==="sessionExpired")clearSession();
  if(kind==="serverError" && (error as AppNotice).statusCode===426)useApp.setState({upgrade:true});
  useApp.setState(s=>({error,banner:s.banner+1}));
 }
 export async function command<T=void>(name:string,args?:Record<string,unknown>):Promise<T>{
- return invoke<T>(name,args);
+ try{return await invoke<T>(name,args)}
+ catch(err){diagError("ipc",name,err);throw err}
 }
 export async function refresh(){
  const ix=++refreshSeq;
@@ -57,7 +63,7 @@ export async function loadProxies(){
  const list=await command<ProxyList>("proxies");
  if(seq===proxySeq)useProxies.setState(list);
 }
-export async function preferences(changes:Partial<Pick<DesktopState,"mode"|"port"|"allowLan"|"logLevel"|"systemProxy"|"tun"|"autoUpdates"|"onboarded">>){
+export async function preferences(changes:Partial<Pick<DesktopState,"mode"|"port"|"allowLan"|"logLevel"|"systemProxy"|"tun"|"autoUpdates"|"onboarded"|"debugLog">>){
  await command("set_preferences",{changes});
 }
 export async function ping(node:string){
@@ -65,7 +71,7 @@ export async function ping(node:string){
  const epoch=generation;
  const set=(v:number|null|"pending")=>{if(epoch===generation)useProxies.setState(s=>({pings:{...s.pings,[node]:v}}))};
  set("pending");
- try{const ms=await command<number>("probe",{node});set(Number.isFinite(ms)&&ms>=0?ms:null)}catch{set(null)}
+ try{const ms=await command<number>("probe",{node});set(Number.isFinite(ms)&&ms>=0?ms:null)}catch(err){diagWarn("probe",node,err);set(null)}
 }
 export function startDesktopListeners(){
  let closed=false; const cleanups:UnlistenFn[]=[];
@@ -84,6 +90,7 @@ export function startDesktopListeners(){
  register<Traffic>("traffic-tick",s=>useTraffic.setState(prev=>({up:s.up,down:s.down,history:[...prev.history.slice(-59),{up:s.up,down:s.down}]})));
  register<Omit<Log,"at"|"id">>("log-entry",entry=>useLogs.setState(s=>({entries:[...s.entries.slice(-999),{...entry,at:Date.now(),id:++logIndex}]})));
  register<unknown>("account-updated",value=>{if(clientAccountSummarySchema(value) && value.user.id===useAccount.getState().account?.user.id)useAccount.setState({account:value})});
+ register("proxies-updated",()=>{if(useAccount.getState().account)void loadProxies().catch(report)});
  register<AppNotice>("notice",report);
  register<AppNotice>("session-ended",report);
  register<AppNotice|null>("deep-link-auth",err=>{if(err)report(err);else void refresh().catch(report)});

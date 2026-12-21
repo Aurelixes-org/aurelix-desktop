@@ -6,7 +6,7 @@ use crate::{
     tray,
 };
 use aurelix_service::api::AurelixApi;
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error, diag_info, diag_warn, AppNotice};
 use helper_client::HelperServiceManager;
 use mihomo_core::{latency::DirectNodeLatencyProber, MihomoYAMLProxyParser};
 use serde::Serialize;
@@ -165,11 +165,17 @@ pub async fn probe(
         prober.probe(&target.server, target.port, &target.protocol)
     })
     .await
-    .map_err(|_| AppNotice::NetworkError {
-        detail: String::new(),
+    .map_err(|e| {
+        diag_error!("probe", "latency probe task join failed: {e}");
+        AppNotice::NetworkError {
+            detail: String::new(),
+        }
     })?
-    .map_err(|_| AppNotice::NetworkError {
-        detail: String::new(),
+    .map_err(|e| {
+        diag_warn!("probe", "latency probe failed: {e}");
+        AppNotice::NetworkError {
+            detail: String::new(),
+        }
     })?;
 
     Ok(duration.as_millis() as u64)
@@ -249,9 +255,14 @@ pub async fn sign_out(
     auth: State<'_, Auth>,
     controller: State<'_, AppController>,
 ) -> Result<(), AppNotice> {
+    diag_info!("cmd:sign_out", "signing out");
     let mut runtime = controller.runtime.lock().await;
-    let _ = runtime.stop(&app).await;
-    let _ = runtime.forget_profiles();
+    if let Err(err) = runtime.stop(&app).await {
+        diag_warn!("cmd:sign_out", "stop during sign_out failed: {err:?}");
+    }
+    if let Err(err) = runtime.forget_profiles() {
+        diag_warn!("cmd:sign_out", "forget_profiles failed: {err:?}");
+    }
     runtime.authenticated = false;
     runtime.publish(&app);
     drop(runtime);
@@ -260,9 +271,10 @@ pub async fn sign_out(
 
 #[tauri::command]
 pub fn clipboard(app: AppHandle, text: String) -> Result<(), AppNotice> {
-    app.clipboard()
-        .write_text(text)
-        .map_err(|_| AppNotice::KernelUnavailable)
+    app.clipboard().write_text(text).map_err(|e| {
+        diag_error!("cmd:clipboard", "write_text failed: {e}");
+        AppNotice::KernelUnavailable
+    })
 }
 
 #[tauri::command]
@@ -285,26 +297,33 @@ pub fn autostart(app: AppHandle, enabled: Option<bool>) -> Result<bool, AppNotic
 
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
-    let updater = app
-        .updater()
-        .map_err(|_| AppNotice::NetworkError {
+    let updater = app.updater().map_err(|e| {
+        diag_error!("updater", "failed to initialize updater: {e}");
+        AppNotice::NetworkError {
             detail: String::new(),
-        })?;
-    let update = updater
-        .check()
-        .await
-        .map_err(|_| AppNotice::NetworkError {
+        }
+    })?;
+    let update = updater.check().await.map_err(|e| {
+        diag_error!("updater", "update check failed: {e}");
+        AppNotice::NetworkError {
             detail: String::new(),
-        })?;
+        }
+    })?;
     Ok(match update {
-        Some(u) => UpdateInfo {
-            available: true,
-            version: Some(u.version),
-        },
-        None => UpdateInfo {
-            available: false,
-            version: None,
-        },
+        Some(u) => {
+            diag_info!("updater", "update available version={}", u.version);
+            UpdateInfo {
+                available: true,
+                version: Some(u.version),
+            }
+        }
+        None => {
+            diag_info!("updater", "already up to date");
+            UpdateInfo {
+                available: false,
+                version: None,
+            }
+        }
     })
 }
 
@@ -320,7 +339,10 @@ pub async fn open_data_dir(
     #[allow(deprecated)]
     app.shell()
         .open(dir.to_string_lossy().as_ref(), None)
-        .map_err(|_| AppNotice::KernelUnavailable)
+        .map_err(|e| {
+            diag_error!("cmd:open_data_dir", "failed to open {}: {e}", dir.display());
+            AppNotice::KernelUnavailable
+        })
 }
 
 #[tauri::command]

@@ -224,6 +224,8 @@ export const catalog = {
     settingsAllowLanSubtitle: "",
     settingsLogLevelTitle: "Log Level",
     settingsLogLevelSubtitle: "",
+    settingsDebugLogTitle: "Diagnostic Logs",
+    settingsDebugLogSubtitle: "Output detailed runtime and error logs for troubleshooting.",
     settingsTunSection: "ENHANCED MODE (TUN)",
     settingsTunToggleTitle: "Enable Enhanced Mode",
     settingsTunToggleSubtitle:
@@ -487,6 +489,8 @@ export const catalog = {
     settingsAllowLanSubtitle: "",
     settingsLogLevelTitle: "日志级别",
     settingsLogLevelSubtitle: "",
+    settingsDebugLogTitle: "诊断日志",
+    settingsDebugLogSubtitle: "输出详细运行与错误日志，便于排查问题。",
     settingsTunSection: "增强模式 (TUN)",
     settingsTunToggleTitle: "开启增强模式",
     settingsTunToggleSubtitle:

@@ -67,6 +67,15 @@ This file defines the engineering rules, architectural boundaries, and workflows
    - Rust backend must emit **typed notice/error enums** (`AppNotice` serialized as tagged JSON `{ kind, ...params }`).
    - All user-visible text (error banners, auto-disconnect reasons, dialogs, labels, tray menus, localized event notices) must be resolved centrally through `src/i18n/` (`I18nCatalog`, `zh-Hans` / `en`).
    - **Never** leak internal implementation jargon ("Mihomo", "Sparkle", "Tauri", "Privileged Helper", "Zod", "Contract") in user-facing UI copy.
+8. **Diagnostic Logging & Zero Silent Error Swallowing**:
+   - **Unified Logging Switch**: All diagnostic logs must be gated by the unified switch:
+     - Rust (`aurelix_shared::diag`): controlled by `AURELIX_DEBUG_LOG` (`1`/`true`/`on` or `0`/`false`/`off`, highest priority) and persisted `preferences.debugLog` (defaults to `true` in debug/dev builds, `false` in release builds, toggleable in Settings).
+     - Frontend (`src/stores/desktop.ts` `diagInfo`/`diagWarn`/`diagError`): follows `desktop.debugLog ?? import.meta.env.DEV`.
+   - **Never Swallow Errors Silently**:
+     - Do **not** discard underlying causes with bare `.map_err(|_| AppNotice::...)`, `let _ = ...`, or `.catch(() => {})`. Always log the original error (`io::Error`, `keyring::Error`, `reqwest::Error`, `serde_json::Error`, `AppNotice`, etc.) with scope & operation context via `diag_error!` / `diag_warn!` / `diagError` before mapping to `AppNotice` or ignoring in background tasks.
+   - **Full Functional Coverage**: Every functional point — authentication & OAuth, keyring session load/save/refresh, Control API requests, account/device policy checks, subscription sync & YAML parsing, kernel start/reload/stop & IPC streams, system proxy & TUN/DNS, helper service IPC/install, direct latency probing, tray actions, exit cleanup, and frontend IPC commands — must emit structured `[scope]` diagnostic logs on key state transitions and all error paths.
+   - **Secret Redaction**: Never log passwords, access/refresh tokens, PKCE verifiers, `Authorization` headers, or raw subscription credentials.
+   - **Dev Kernel Stderr**: When diagnostic logging is enabled, child kernel processes inherit `stderr` so startup/runtime errors are immediately visible in `pnpm run tauri dev`.
 
 ## 3. Visual Design System — Vantage (Direct Web Token Reuse)
 

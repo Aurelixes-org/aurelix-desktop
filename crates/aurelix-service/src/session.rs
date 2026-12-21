@@ -1,4 +1,5 @@
 use super::*;
+use aurelix_shared::{diag_error, diag_info, diag_warn};
 use serde_json::{json, Value};
 use tokio::sync::{Mutex, OnceCell};
 
@@ -20,44 +21,66 @@ impl AuthSessionManager {
     async fn entry(&self) -> Result<&keyring::Entry, AppNotice> {
         self.credentials
             .get_or_try_init(|| async {
-                keyring::Entry::new("link.aurelixes.desktop", "session")
-                    .map_err(|_| AppNotice::KernelUnavailable)
+                keyring::Entry::new("link.aurelixes.desktop", "session").map_err(|e| {
+                    diag_error!("keyring", "failed to initialize keyring entry: {e}");
+                    AppNotice::KernelUnavailable
+                })
             })
             .await
     }
     fn load(entry: &keyring::Entry) -> Result<Tokens, AppNotice> {
         let bytes = entry.get_password().map_err(|e| match e {
-            keyring::Error::NoEntry => AppNotice::SessionExpired,
-            _ => AppNotice::KernelUnavailable,
+            keyring::Error::NoEntry => {
+                diag_info!("keyring", "no stored session found");
+                AppNotice::SessionExpired
+            }
+            other => {
+                diag_error!("keyring", "failed to read session from keyring: {other}");
+                AppNotice::KernelUnavailable
+            }
         })?;
-        serde_json::from_str(&bytes).map_err(|_| AppNotice::SessionExpired)
+        serde_json::from_str(&bytes).map_err(|e| {
+            diag_error!("keyring", "corrupt session JSON in keyring: {e}");
+            AppNotice::SessionExpired
+        })
     }
     fn save(entry: &keyring::Entry, tokens: &Tokens) -> Result<(), AppNotice> {
-        let bytes = serde_json::to_string(tokens).map_err(|_| AppNotice::SessionExpired)?;
-        entry
-            .set_password(&bytes)
-            .map_err(|_| AppNotice::KernelUnavailable)
+        let bytes = serde_json::to_string(tokens).map_err(|e| {
+            diag_error!("keyring", "failed to serialize session tokens: {e}");
+            AppNotice::SessionExpired
+        })?;
+        entry.set_password(&bytes).map_err(|e| {
+            diag_error!("keyring", "failed to store session in keyring: {e}");
+            AppNotice::KernelUnavailable
+        })
     }
     fn clear(entry: &keyring::Entry) -> Result<(), AppNotice> {
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(AppNotice::KernelUnavailable),
+            Err(e) => {
+                diag_error!("keyring", "failed to delete session from keyring: {e}");
+                Err(AppNotice::KernelUnavailable)
+            }
         }
     }
     pub async fn login(&self, email: String, password: String) -> Result<(), AppNotice> {
+        diag_info!("auth", "password login requested");
         let _lock = self.gate.lock().await;
         let entry = self.entry().await?;
         let body = json!({"email":email,"password":password,"device":(self.device)()?});
         Self::save(
             entry,
             &self.api.tokens("/v1/client/auth/login", body).await?,
-        )
+        )?;
+        diag_info!("auth", "password login succeeded");
+        Ok(())
     }
     pub async fn exchange(
         &self,
         pending: PendingAuthorization,
         callback: &Url,
     ) -> Result<(), AppNotice> {
+        diag_info!("auth", "exchanging oauth callback code");
         let (code, verifier) = pending.consume(callback)?;
         let _lock = self.gate.lock().await;
         let entry = self.entry().await?;
@@ -68,7 +91,9 @@ impl AuthSessionManager {
                 .api
                 .tokens("/v1/client/auth/oauth/exchange", body)
                 .await?,
-        )
+        )?;
+        diag_info!("auth", "oauth exchange succeeded");
+        Ok(())
     }
     pub async fn account(&self) -> Result<Value, AppNotice> {
         self.json(reqwest::Method::GET, "/v1/client/account", None)
@@ -80,12 +105,16 @@ impl AuthSessionManager {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, AppNotice> {
+        let method_str = method.clone();
         let res = self.authorized(method, path, body, None).await?;
         if res.status().as_u16() == 204 {
             return Ok(Value::Null);
         }
-        res.json().await.map_err(|_| AppNotice::NetworkError {
-            detail: String::new(),
+        res.json().await.map_err(|e| {
+            diag_error!("api", "{method_str} {path} JSON decode failed: {e}");
+            AppNotice::NetworkError {
+                detail: String::new(),
+            }
         })
     }
     pub async fn authorized(
@@ -113,24 +142,31 @@ impl AuthSessionManager {
         };
         let mut response = LiveAurelixApi::send(fetch(&tokens)?).await;
         if matches!(response, Err(AppNotice::SessionExpired)) {
+            diag_info!("auth", "access token expired on {path}, refreshing session");
             let body = json!({"refreshToken":tokens.refresh_token,"hwid":(self.device)()?.hwid});
             response = match self.api.tokens("/v1/client/auth/refresh", body).await {
                 Ok(rotated) => {
                     Self::save(entry, &rotated)?;
+                    diag_info!("auth", "session refreshed, retrying {path}");
                     LiveAurelixApi::send(fetch(&rotated)?).await
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    diag_warn!("auth", "session refresh failed: {error:?}");
+                    Err(error)
+                }
             };
         }
         if matches!(
             response,
             Err(AppNotice::SessionExpired | AppNotice::TokenReuseDetected)
         ) {
+            diag_warn!("auth", "clearing stored session after auth failure");
             Self::clear(entry)?
         }
         response
     }
     pub async fn logout(&self) -> Result<(), AppNotice> {
+        diag_info!("auth", "logout requested");
         let _lock = self.gate.lock().await;
         let entry = self.entry().await?;
         let tokens = match Self::load(entry) {
@@ -148,6 +184,9 @@ impl AuthSessionManager {
             LiveAurelixApi::send(req).await.map(|_| ())
         }
         .await;
+        if let Err(ref err) = result {
+            diag_warn!("auth", "remote logout failed (local session still cleared): {err:?}");
+        }
         Self::clear(entry)?;
         result
     }

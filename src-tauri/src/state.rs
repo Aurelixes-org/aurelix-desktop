@@ -1,4 +1,4 @@
-use aurelix_shared::{AppNotice, ProxyMode};
+use aurelix_shared::{diag_error, AppNotice, ProxyMode};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, io, path::Path};
 use tempfile::NamedTempFile;
@@ -13,12 +13,12 @@ pub struct Preferences {
     pub preferred_system_proxy:bool, pub preferred_tun:bool,
     pub mode:ProxyMode, pub port:u16, pub allow_lan:bool, pub log_level:String,
     pub active_plan_id:Option<Uuid>, pub favorites:Vec<Favorite>, pub selected:BTreeMap<String,String>,
-    pub auto_updates:bool, pub onboarded:bool,
+    pub auto_updates:bool, pub onboarded:bool, pub debug_log:bool,
 }
 impl Default for Preferences{
     fn default()->Self{Self{preferred_system_proxy:true, preferred_tun:false, mode:ProxyMode::Rule,
         port:7890,allow_lan:false,log_level:"info".into(), active_plan_id:None,favorites:Vec::new(),
-        selected:BTreeMap::new(),auto_updates:true,onboarded:false}}
+        selected:BTreeMap::new(),auto_updates:true,onboarded:false,debug_log:aurelix_shared::diag::default_enabled()}}
 }
 impl Preferences {
     pub fn load(dir:&Path)->io::Result<Self>{
@@ -34,7 +34,7 @@ impl Preferences {
             serde_json::to_writer(&mut temp,self)?;
             temp.as_file().sync_all()?;temp.persist(dir.join("preferences.json"))?;Ok(())
         };
-        persist().map_err(|_|AppNotice::KernelUnavailable)
+        persist().map_err(|e|{diag_error!("prefs","failed to save preferences.json: {e}");AppNotice::KernelUnavailable})
     }
 }
 #[derive(Default, Deserialize)]
@@ -42,7 +42,7 @@ impl Preferences {
 pub struct Changes {
     pub mode:Option<ProxyMode>, pub port:Option<u16>, pub allow_lan:Option<bool>,
     pub log_level:Option<String>, pub system_proxy:Option<bool>, pub tun:Option<bool>,
-    pub auto_updates:Option<bool>,pub onboarded:Option<bool>,
+    pub auto_updates:Option<bool>,pub onboarded:Option<bool>,pub debug_log:Option<bool>,
 }
 impl Changes {
     pub fn apply(&self,prefs:&mut Preferences)->Result<(),AppNotice>{
@@ -61,6 +61,7 @@ impl Changes {
         if let Some(tun)=self.tun{prefs.preferred_tun=tun}
         if let Some(auto)=self.auto_updates{prefs.auto_updates=auto}
         if let Some(onboarded)=self.onboarded{prefs.onboarded=onboarded}
+        if let Some(debug_log)=self.debug_log{prefs.debug_log=debug_log}
         Ok(())
     }
 }

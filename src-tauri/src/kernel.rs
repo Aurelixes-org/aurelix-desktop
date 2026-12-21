@@ -1,5 +1,5 @@
 use crate::{platform, state::{Favorite,Preferences}};
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error,diag_warn,AppNotice};
 use helper_client::{Feed as HelperFeed, PrivilegedHelperClient as Helper,Request,StartOptions};
 use http::Method;
 use mihomo_core::client::{Feed,MihomoClient};
@@ -27,7 +27,7 @@ impl Kernel{
         match self{
             Self::User(endpoint)=>{
                 let data=MihomoClient{endpoint:endpoint.clone()}.request(Method::GET,"/proxies",Default::default()).await?;
-                serde_json::from_slice(&data).map_err(|_|AppNotice::KernelNotReady)
+                serde_json::from_slice(&data).map_err(|e|{diag_error!("kernel","decode /proxies failed: {e}");AppNotice::KernelNotReady})
             }
             Self::Helper=>Helper::call(Request::Proxies).await,
         }
@@ -90,7 +90,7 @@ async fn stream(app:&AppHandle,kernel:&Kernel,channel:Channel)->Result<(),AppNot
         }
         Kernel::Helper=>{
             let mut reader=Helper::subscribe(channel.helper()).await?.lines();
-            while let Some(line)=reader.next_line().await.map_err(|_|AppNotice::KernelUnavailable)?{channel.emit(app,line.as_bytes());}
+            while let Some(line)=reader.next_line().await.map_err(|e|{diag_warn!("kernel","helper stream {:?} read failed: {e}",channel.event());AppNotice::KernelUnavailable})?{channel.emit(app,line.as_bytes());}
         }
     }
     Ok(())
@@ -99,7 +99,9 @@ pub fn subscribe(app:&AppHandle,kernel:&Kernel,channel:Channel)->JoinHandle<()>{
     let app=app.clone();let kernel=kernel.clone();
     tokio::spawn(async move{
         loop {
-            let _=stream(&app,&kernel,channel).await;
+            if let Err(err)=stream(&app,&kernel,channel).await{
+                diag_warn!("kernel","stream {} disconnected: {err:?}",channel.event());
+            }
             tokio::time::sleep(Duration::from_millis(750)).await;
         }
     })

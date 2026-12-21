@@ -19,6 +19,7 @@ mod tray;
 
 #[cfg(any(windows, target_os = "linux"))]
 fn main() {
+    use aurelix_shared::{diag_error, diag_info, diag_warn};
     use controller::AppController;
     use std::sync::atomic::Ordering;
     use std::time::Duration;
@@ -88,6 +89,7 @@ fn main() {
                 let controller = recover_handle.state::<AppController>();
                 let mut runtime = controller.runtime.lock().await;
                 if let Err(err) = runtime.recover(&recover_handle).await {
+                    diag_error!("startup", "startup recovery failed: {err:?}");
                     let _ = recover_handle.emit("notice", err);
                 }
             });
@@ -105,7 +107,9 @@ fn main() {
                     }
                     let mut runtime = controller.runtime.lock().await;
                     if runtime.state.running {
-                        let _ = runtime.review(&guard_handle).await;
+                        if let Err(err) = runtime.review(&guard_handle).await {
+                            diag_warn!("heartbeat", "30s guard review failed: {err:?}");
+                        }
                     }
                 }
             });
@@ -124,7 +128,10 @@ fn main() {
                     let mut runtime = controller.runtime.lock().await;
                     if runtime.authenticated {
                         if let Some(plan_id) = runtime.state.prefs.active_plan_id {
-                            let _ = runtime.sync(&sync_handle, plan_id).await;
+                            diag_info!("hourly-sync", "running hourly sync for plan {plan_id}");
+                            if let Err(err) = runtime.sync(&sync_handle, plan_id).await {
+                                diag_error!("hourly-sync", "hourly sync failed for plan {plan_id}: {err:?}");
+                            }
                         }
                     }
                 }
@@ -144,7 +151,9 @@ fn main() {
                     }
                     let mut runtime = controller.runtime.lock().await;
                     if runtime.authenticated && runtime.focus_due() {
-                        let _ = runtime.review(&handle).await;
+                        if let Err(err) = runtime.review(&handle).await {
+                            diag_warn!("focus", "window-focus review failed: {err:?}");
+                        }
                     }
                 });
             }

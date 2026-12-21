@@ -6,6 +6,7 @@ import { fmt, useCopy } from "../i18n/format";
 import {
   clearSession,
   command,
+  diagWarn,
   preferences,
   report,
   useAccount,
@@ -37,7 +38,7 @@ export function SettingsView() {
     if (!isTauri()) return;
     void command<boolean>("autostart")
       .then((enabled) => setAutostart(Boolean(enabled)))
-      .catch(() => {});
+      .catch((err) => diagWarn("settings", "autostart status check failed", err));
   }, []);
 
   useEffect(() => {
@@ -202,6 +203,23 @@ export function SettingsView() {
             <option value="error">{t.error}</option>
             <option value="silent">{t.quiet}</option>
           </select>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <strong>{t.settingsDebugLogTitle}</strong>
+            <p>{t.settingsDebugLogSubtitle}</p>
+          </div>
+          <Toggle
+            label={t.settingsDebugLogTitle}
+            checked={Boolean(desktop?.debugLog ?? import.meta.env.DEV)}
+            disabled={busy}
+            change={() =>
+              void action.run(() =>
+                preferences({ debugLog: !(desktop?.debugLog ?? import.meta.env.DEV) }),
+              )
+            }
+          />
         </div>
       </Panel>
 

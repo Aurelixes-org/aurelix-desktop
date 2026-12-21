@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+pub mod diag;
 pub mod region;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

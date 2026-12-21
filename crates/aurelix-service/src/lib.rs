@@ -1,7 +1,7 @@
 pub mod api;
 pub mod policy;
 pub mod profile;
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error, diag_info, diag_warn, AppNotice};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ pub struct PendingAuthorization {
 impl PendingAuthorization {
     pub fn new(provider: &str) -> Result<(Self, Url), AppNotice> {
         if !matches!(provider, "google" | "github") {
+            diag_warn!("oauth", "unsupported oauth provider: {provider}");
             return Err(AppNotice::OauthSecurityFailed);
         }
         fn random() -> Result<String, AppNotice> {
@@ -62,6 +63,7 @@ impl PendingAuthorization {
             || callback.password().is_some()
             || self.started.elapsed() > Duration::from_secs(600)
         {
+            diag_warn!("oauth", "invalid or expired oauth callback URL");
             return Err(AppNotice::OauthSecurityFailed);
         }
         let unique = |key: &str| {
@@ -70,11 +72,15 @@ impl PendingAuthorization {
             query.next().is_none().then_some(value)
         };
         if unique("state").as_ref() != Some(&self.state) {
+            diag_warn!("oauth", "oauth callback state mismatch");
             return Err(AppNotice::OauthSecurityFailed);
         }
         let code = unique("code")
             .filter(|c| (32..=256).contains(&c.len()))
-            .ok_or(AppNotice::OauthSecurityFailed)?;
+            .ok_or_else(|| {
+                diag_warn!("oauth", "oauth callback missing or invalid code");
+                AppNotice::OauthSecurityFailed
+            })?;
         Ok((code, self.verifier))
     }
 }
@@ -107,7 +113,10 @@ impl DeviceMetadata {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or(AppNotice::KernelUnavailable)?;
+            .ok_or_else(|| {
+                diag_error!("device", "failed to read platform machine id");
+                AppNotice::KernelUnavailable
+            })?;
         let hwid = format!(
             "{:x}",
             Sha256::digest(format!("{id}:link.aurelixes.desktop.hwid.v1"))
@@ -115,13 +124,19 @@ impl DeviceMetadata {
         let arch = match std::env::consts::ARCH {
             "aarch64" => "arm64",
             "x86_64" => "x86_64",
-            _ => return Err(AppNotice::KernelUnavailable),
+            other => {
+                diag_error!("device", "unsupported CPU arch: {other}");
+                return Err(AppNotice::KernelUnavailable);
+            }
         };
         Ok(Self {
             hwid,
             arch: arch.into(),
             device_name: hostname::get()
-                .map_err(|_| AppNotice::KernelUnavailable)?
+                .map_err(|e| {
+                    diag_error!("device", "failed to read hostname: {e}");
+                    AppNotice::KernelUnavailable
+                })?
                 .to_string_lossy()
                 .chars()
                 .take(128)
@@ -186,29 +201,48 @@ impl LiveAurelixApi {
             .header("X-Aurelix-Arch", std::env::consts::ARCH))
     }
     pub async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Response, AppNotice> {
-        let deleting = req
+        let meta = req
             .try_clone()
             .and_then(|r| r.build().ok())
-            .is_some_and(|r| r.method() == reqwest::Method::DELETE);
-        let res = req.send().await.map_err(|_| AppNotice::NetworkError {
-            detail: String::new(),
+            .map(|r| (r.method().clone(), r.url().path().to_owned()));
+        let deleting = meta
+            .as_ref()
+            .is_some_and(|(m, _)| *m == reqwest::Method::DELETE);
+        let (method_str, path_str) = meta
+            .as_ref()
+            .map(|(m, p)| (m.as_str(), p.as_str()))
+            .unwrap_or(("?", "?"));
+        let res = req.send().await.map_err(|e| {
+            diag_error!("api", "{method_str} {path_str} network error: {e}");
+            AppNotice::NetworkError {
+                detail: String::new(),
+            }
         })?;
         let status = res.status();
         if status.is_success() || status.as_u16() == 304 {
+            diag_info!("api", "{method_str} {path_str} -> {}", status.as_u16());
             return Ok(res);
         }
         let body = res.json::<serde_json::Value>().await.unwrap_or_default();
-        if deleting
-            && status.as_u16() == 404
-            && body.get("code").and_then(|v| v.as_str()) == Some("DEVICE_NOT_FOUND")
-        {
+        let code = body.get("code").and_then(|v| v.as_str());
+        if deleting && status.as_u16() == 404 && code == Some("DEVICE_NOT_FOUND") {
+            diag_info!(
+                "api",
+                "{method_str} {path_str} -> 404 DEVICE_NOT_FOUND (treated as 204)"
+            );
             return Ok(http::Response::builder()
                 .status(204)
                 .body(reqwest::Body::from(Vec::new()))
                 .expect("static status")
                 .into());
         }
-        Err(match body.get("code").and_then(|v| v.as_str()) {
+        diag_warn!(
+            "api",
+            "{method_str} {path_str} -> {} code={:?}",
+            status.as_u16(),
+            code
+        );
+        Err(match code {
             Some("TOKEN_REUSE_DETECTED") => AppNotice::TokenReuseDetected,
             Some("INVALID_CREDENTIALS") => AppNotice::InvalidCredentials,
             Some("DEVICE_LIMIT_EXCEEDED") => AppNotice::DeviceLimitExceeded {
@@ -231,11 +265,15 @@ impl LiveAurelixApi {
             .await?
             .json()
             .await
-            .map_err(|_| AppNotice::SessionExpired)?;
+            .map_err(|e| {
+                diag_error!("api", "POST {path} token JSON decode failed: {e}");
+                AppNotice::SessionExpired
+            })?;
         if tokens.token_type != TokenType::Bearer
             || tokens.access_token.is_empty()
             || tokens.refresh_token.is_empty()
         {
+            diag_error!("api", "POST {path} returned invalid token payload");
             return Err(AppNotice::SessionExpired);
         }
         Ok(tokens)

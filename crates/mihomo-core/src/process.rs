@@ -1,3 +1,4 @@
+use aurelix_shared::{diag_error, diag_info};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -89,6 +90,17 @@ impl MihomoProcessManager {
                 .creation_flags(0x08000000)
                 .env("LISTEN_NAMEDPIPE_SDDL", acl);
         }
+        let stderr_cfg = if aurelix_shared::diag::is_enabled() {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        };
+        diag_info!(
+            "process",
+            "spawning kernel exe={} config={}",
+            exe.display(),
+            config.display()
+        );
         let mut child = command
             .args(["-d"])
             .arg(dir)
@@ -96,10 +108,15 @@ impl MihomoProcessManager {
             .arg(&config)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(stderr_cfg)
+            .spawn()
+            .map_err(|e| {
+                diag_error!("process", "failed to spawn kernel {}: {e}", exe.display());
+                e
+            })?;
+        let pid = child.id();
         let save = (|| {
-            let id = Identity::read(child.id(), &exe, &config)?;
+            let id = Identity::read(pid, &exe, &config)?;
             let mut file =
                 NamedTempFile::new_in(self.record.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
             serde_json::to_writer(&mut file, &id)?;
@@ -108,10 +125,12 @@ impl MihomoProcessManager {
             Ok::<(), io::Error>(())
         })();
         if let Err(e) = save {
+            diag_error!("process", "failed to persist kernel pid record (pid={pid}): {e}");
             let _ = child.kill();
             let _ = child.wait();
             return Err(e);
         }
+        diag_info!("process", "kernel spawned pid={pid}");
         self.child = Some(child);
         Ok(())
     }

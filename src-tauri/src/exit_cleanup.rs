@@ -1,4 +1,5 @@
 use crate::{controller::AppController, platform};
+use aurelix_shared::{diag_info, diag_warn};
 use helper_client::PrivilegedHelperClient;
 use mihomo_core::process::MihomoProcessManager;
 use std::{path::PathBuf, sync::atomic::Ordering};
@@ -22,11 +23,19 @@ pub fn run(app: &AppHandle) {
                 .unwrap_or_else(|_| std::env::temp_dir().join("aurelix"))
         });
 
-    let _ = platform::restore_proxy(&data_dir);
-    let _ = PrivilegedHelperClient::stop_mihomo_synchronously();
-    let _ = MihomoProcessManager::new(data_dir.join("kernel.pid.json")).stop();
+    diag_info!("exit", "running synchronous exit cleanup");
+    if let Err(err) = platform::restore_proxy(&data_dir) {
+        diag_warn!("exit", "restore_proxy failed: {err:?}");
+    }
+    if let Err(err) = PrivilegedHelperClient::stop_mihomo_synchronously() {
+        diag_warn!("exit", "stop_mihomo_synchronously failed: {err:?}");
+    }
+    if let Err(err) = MihomoProcessManager::new(data_dir.join("kernel.pid.json")).stop() {
+        diag_warn!("exit", "user kernel process stop failed: {err}");
+    }
 
     controller.exit_ready.store(true, Ordering::Release);
+    diag_info!("exit", "exit cleanup complete");
 }
 
 pub fn spawn_signal_handlers(app: AppHandle) {

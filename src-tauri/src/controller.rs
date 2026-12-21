@@ -10,7 +10,7 @@ use aurelix_service::{
     profile::{Profile,ProfileManager},
     DeviceMetadata,
 };
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice};
 use chrono::Utc;
 use helper_client::{PrivilegedHelperClient as Helper,Request};
 use mihomo_core::{client::MihomoClient,process::MihomoProcessManager,MihomoYAMLProxyParser};
@@ -46,6 +46,8 @@ impl AppController {
         #[cfg(windows)]
         fs::create_dir_all(&dir)?;
         let prefs=Preferences::load(&dir)?;
+        aurelix_shared::diag::set_enabled(prefs.debug_log);
+        diag_info!("app","opened controller data_dir={} debug_log={}",dir.display(),prefs.debug_log);
         let process=MihomoProcessManager::new(dir.join("kernel.pid.json"));
         Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,quick_nodes:Vec::new()}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
     }
@@ -64,19 +66,27 @@ impl Runtime {
         self.state.recovered_proxy=had_snapshot && restore.is_ok();
         let process=if self.dir.join("kernel.pid.json").exists(){
             (||->io::Result<()>{self.process.recover(&platform::sidecar()?,&self.dir.join("runtime.yaml").canonicalize()?)})()
-                .map_err(|_|AppNotice::KernelUnavailable)
+                .map_err(|e|{diag_error!("recover","orphan kernel recovery failed: {e}");AppNotice::KernelUnavailable})
         }else{Ok(())};
         let mut helper_result=Ok(());
-        if let Ok(status)=Helper::call(Request::Status).await{
-            self.state.helper_installed=true;
-            if status["running"].as_bool()==Some(true){helper_result=Helper::call(Request::StopMihomo).await.map(|_|());}
+        match Helper::call(Request::Status).await{
+            Ok(status)=>{
+                self.state.helper_installed=true;
+                if status["running"].as_bool()==Some(true){
+                    diag_info!("recover","stopping orphan helper kernel");
+                    helper_result=Helper::call(Request::StopMihomo).await.map(|_|());
+                }
+            }
+            Err(err)=>{diag_info!("recover","helper status unavailable during startup recovery: {err:?}");}
         }
         self.publish(app);
         restore.and(process).and(helper_result)
     }
     fn profile_path(&self,id:Uuid)->PathBuf{self.dir.join(format!("profile-{id}.json"))}
     pub fn profile(&self,id:Uuid)->Result<Profile,AppNotice>{
-        ProfileManager::load(&self.profile_path(id)).map_err(|_|AppNotice::InvalidConfigYAML)?.ok_or(AppNotice::SignInRequiredToSync)
+        ProfileManager::load(&self.profile_path(id))
+            .map_err(|e|{diag_error!("profile","load profile-{id}.json failed: {e}");AppNotice::InvalidConfigYAML})?
+            .ok_or_else(||{diag_warn!("profile","profile-{id}.json not found");AppNotice::SignInRequiredToSync})
     }
     fn cancel_streams(&mut self){
         for stream in self.streams.drain(..){stream.abort()}
@@ -95,6 +105,7 @@ impl Runtime {
         if let Some(k)=self.kernel.as_ref().filter(|_|enabled){self.connections=Some(kernel::subscribe(app,k,Channel::Connections));}
     }
     pub async fn stop(&mut self,app:&AppHandle)->Result<(),AppNotice>{
+        diag_info!("kernel","stopping connection (tun={}, system_proxy={})",self.state.tun,self.state.system_proxy);
         self.cancel_streams();
         let proxy=platform::restore_proxy(&self.dir);
         if proxy.is_ok(){self.state.system_proxy=false;}
@@ -102,7 +113,7 @@ impl Runtime {
             Helper::call(Request::StopMihomo).await.map(|_|())
         }else{Ok(())};
         if helper.is_ok(){self.state.tun=false;}
-        let process=self.process.stop().map_err(|_|AppNotice::KernelUnavailable);
+        let process=self.process.stop().map_err(|e|{diag_error!("kernel","process.stop failed: {e}");AppNotice::KernelUnavailable});
         if process.is_ok() && !self.state.tun{self.kernel=None;}
         self.state.running=self.kernel.is_some();
         let _=app.emit("traffic-tick",serde_json::json!({"up":0,"down":0}));
@@ -112,15 +123,17 @@ impl Runtime {
     }
 
     pub async fn handle_error(&mut self,app:&AppHandle,error:AppNotice)->AppNotice{
+        diag_error!("runtime","handling error: {error:?}");
         if matches!(error,AppNotice::TokenReuseDetected|AppNotice::SessionExpired){
             self.authenticated=false;
-            if let Err(cleanup)=self.stop(app).await{let _=app.emit("notice",cleanup);}
+            if let Err(cleanup)=self.stop(app).await{diag_error!("runtime","cleanup during auth error failed: {cleanup:?}");let _=app.emit("notice",cleanup);}
             let _=app.emit("session-ended",&error);
         }
         error
     }
 
     async fn eligible(&mut self,app:&AppHandle,id:Uuid)->Result<String,AppNotice>{
+        diag_info!("policy","checking eligibility and binding device for plan {id}");
         let auth=app.state::<Auth>();
         let data=auth.session.account_summary().await?;
         let summary:Account=decode(data)?;
@@ -128,16 +141,21 @@ impl Runtime {
         let device=DeviceMetadata::local()?;
         let bound=auth.session.bind_device(id,device.clone()).await?;
         let row:Device=decode(bound["device"].clone())?;
-        if row.membership_id!=Some(id) || row.hwid!=device.hwid{return Err(AppNotice::PlanInactive)}
+        if row.membership_id!=Some(id) || row.hwid!=device.hwid{
+            diag_error!("policy","device binding verification mismatch for plan {id}");
+            return Err(AppNotice::PlanInactive)
+        }
         self.authenticated=true;
         Ok(name)
     }
     pub async fn connect(&mut self,app:&AppHandle,id:Uuid,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
+        diag_info!("connect","connect requested plan={id} tun={tun:?} system_proxy={system:?}");
         self.state.busy=true;self.publish(app);
         let result=self.connect_inner(app,id,tun,system).await;
         self.state.busy=false;
         self.publish(app);
         if let Err(e)=result{return Err(self.handle_error(app,e).await)}
+        diag_info!("connect","connected successfully plan={id}");
         Ok(())
     }
     async fn connect_inner(&mut self,app:&AppHandle,id:Uuid,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
@@ -169,12 +187,15 @@ impl Runtime {
     }
     async fn start(&mut self,app:&AppHandle,prefs:&Preferences,profile:&str)->Result<(),AppNotice>{
         if prefs.preferred_tun{
+            diag_info!("kernel","starting helper kernel (TUN mode) port={}",prefs.port);
             self.state.tun=true;self.state.helper_installed=true;
             Helper::call(Request::StartMihomo(kernel::options(profile,prefs))).await?;
             self.kernel=Some(Kernel::Helper);
         }else{
+            diag_info!("kernel","starting user kernel port={}",prefs.port);
             let endpoint=platform::write_config(profile,prefs,&self.dir)?;
-            self.process.start(&platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?,&self.dir,&self.dir.join("runtime.yaml")).map_err(|_|AppNotice::KernelUnavailable)?;
+            let sidecar=platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?;
+            self.process.start(&sidecar,&self.dir,&self.dir.join("runtime.yaml")).map_err(|e|{diag_error!("kernel","process.start failed: {e}");AppNotice::KernelUnavailable})?;
             self.kernel=Some(Kernel::User(endpoint.clone()));
             MihomoClient{endpoint}.wait_ready().await?;
         }
@@ -202,6 +223,9 @@ impl Runtime {
     pub async fn preferences(&mut self,app:&AppHandle,changes:Changes)->Result<(),AppNotice>{
         let previous=self.state.prefs.clone();let mut next=previous.clone();
         changes.apply(&mut next)?;
+        if next.debug_log!=previous.debug_log{
+            aurelix_shared::diag::set_enabled(next.debug_log);
+        }
         let toggle=changes.tun.is_some() || changes.system_proxy.is_some();
         if toggle && !self.state.running && (changes.tun==Some(true)||changes.system_proxy==Some(true)){
             let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
@@ -241,21 +265,26 @@ impl Runtime {
         self.state.prefs.active_plan_id=Some(id);
         if plan_name.is_some(){self.state.active_plan_name=plan_name;}
         self.state.prefs.save(&self.dir)?;
-        self.publish(app);Ok(())
+        self.publish(app);
+        let _=app.emit("proxies-updated",());
+        Ok(())
     }
     pub async fn review(&mut self,app:&AppHandle)->Result<Value,AppNotice>{
         let auth=app.state::<Auth>();
         let value=match auth.session.account_summary().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
         let account:Account=decode(value.clone())?;
         let account_id=value["user"]["id"].as_str().map(str::to_owned);
-        if self.account_id.is_some() && account_id!=self.account_id{
+        let was_authenticated=self.authenticated;
+        let switched_account=self.account_id.is_some() && account_id!=self.account_id;
+        if switched_account{
             self.stop(app).await?;self.forget_profiles()?;
         }
         self.account_id=account_id;
         self.authenticated=true;
+        let now=Utc::now();
         if let Some(id)=self.state.prefs.active_plan_id{
             if self.state.running {
-                let policy=match account.eligible(id,Utc::now(),true){
+                let policy=match account.eligible(id,now,true){
                     Ok(plan)=>{
                         let raw=match auth.session.devices().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
                         let devices:DeviceList=decode(raw)?;plan.check_device(&devices.devices)
@@ -272,8 +301,36 @@ impl Runtime {
             self.state.active_plan_name=plan.map(|p|p.plan_name.clone());
             if plan.is_none() && !self.state.running {self.state.prefs.active_plan_id=None; self.state.prefs.save(&self.dir)?;}
         }
+        let login_sync_target=if (!was_authenticated || switched_account) && !self.state.running {
+            account
+                .active_plan(self.state.prefs.active_plan_id,now)
+                .map(|plan|(self.account_id.clone(),plan.membership_id,plan.plan_name.clone()))
+        }else{None};
         self.publish(app);
         let _=app.emit("account-updated",&value);
+        if let Some((expected_account,plan_id,plan_name))=login_sync_target{
+            diag_info!("sync","scheduling background login auto-sync for active plan {plan_id} ({plan_name})");
+            let handle=app.clone();
+            tauri::async_runtime::spawn(async move{
+                let controller=handle.state::<AppController>();
+                if controller.exiting.load(Ordering::Acquire){return;}
+                let mut runtime=controller.runtime.lock().await;
+                if !runtime.authenticated || runtime.account_id!=expected_account || runtime.state.running{return;}
+                match runtime.sync(&handle,plan_id).await{
+                    Ok(())=>{
+                        diag_info!("sync","background login auto-sync succeeded for plan {plan_id}");
+                        if runtime.state.prefs.active_plan_id==Some(plan_id) && runtime.state.active_plan_name.as_deref()!=Some(plan_name.as_str()){
+                            runtime.state.active_plan_name=Some(plan_name);
+                            runtime.publish(&handle);
+                        }
+                    }
+                    Err(err)=>{
+                        diag_error!("sync","background login auto-sync failed for plan {plan_id}: {err:?}");
+                        let _=runtime.handle_error(&handle,err).await;
+                    }
+                }
+            });
+        }
         Ok(value)
     }
     pub async fn unbind(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
@@ -335,4 +392,4 @@ impl Runtime {
         self.last_focus=Some(Instant::now());true
     }
 }
-fn decode<T:serde::de::DeserializeOwned>(v:Value)->Result<T,AppNotice>{serde_json::from_value(v).map_err(|_|AppNotice::NetworkError{detail:String::new()})}
+fn decode<T:serde::de::DeserializeOwned>(v:Value)->Result<T,AppNotice>{serde_json::from_value(v).map_err(|e|{diag_error!("decode","failed to deserialize DTO {}: {e}",std::any::type_name::<T>());AppNotice::NetworkError{detail:String::new()}})}

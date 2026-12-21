@@ -1,4 +1,6 @@
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error, AppNotice};
+#[cfg(any(windows, target_os = "linux"))]
+use aurelix_shared::{diag_info, diag_warn};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 use tempfile::NamedTempFile;
@@ -42,7 +44,10 @@ impl ProfileManager {
         }
     }
     pub fn store(file: &Path, profile: &Profile) -> Result<(), AppNotice> {
-        mihomo_core::MihomoYAMLProxyParser::parse(&profile.yaml)?;
+        mihomo_core::MihomoYAMLProxyParser::parse(&profile.yaml).map_err(|e| {
+            diag_error!("profile", "YAML parse failed for {}: {e:?}", file.display());
+            e
+        })?;
         let save = || -> io::Result<()> {
             let mut temp =
                 NamedTempFile::new_in(file.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
@@ -51,7 +56,10 @@ impl ProfileManager {
             temp.persist(file)?;
             Ok(())
         };
-        save().map_err(|_| AppNotice::InvalidConfigYAML)
+        save().map_err(|e| {
+            diag_error!("profile", "failed to save {}: {e}", file.display());
+            AppNotice::InvalidConfigYAML
+        })
     }
     #[cfg(any(windows, target_os = "linux"))]
     pub async fn sync(
@@ -59,8 +67,12 @@ impl ProfileManager {
         id: uuid::Uuid,
         path: &Path,
     ) -> Result<bool, AppNotice> {
-        let current = Self::load(path).map_err(|_| AppNotice::InvalidConfigYAML)?;
+        let current = Self::load(path).map_err(|e| {
+            diag_error!("profile", "failed to load cached {}: {e}", path.display());
+            AppNotice::InvalidConfigYAML
+        })?;
         let etag = current.as_ref().and_then(|p| p.etag.as_deref());
+        diag_info!("profile", "syncing plan {id} (has_etag={})", etag.is_some());
         let mut response = session
             .authorized(
                 reqwest::Method::GET,
@@ -71,8 +83,10 @@ impl ProfileManager {
             .await?;
         if response.status().as_u16() == 304 {
             return if current.is_some() {
+                diag_info!("profile", "plan {id} unchanged (304 Not Modified)");
                 Ok(false)
             } else {
+                diag_error!("profile", "plan {id} returned 304 without cached profile");
                 Err(AppNotice::InvalidConfigYAML)
             };
         }
@@ -86,20 +100,24 @@ impl ProfileManager {
         let etag = header("etag");
         let usage = Usage::parse(&header("subscription-userinfo").unwrap_or_default());
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| AppNotice::NetworkError {
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
+            diag_error!("profile", "failed reading subscription stream for {id}: {e}");
+            AppNotice::NetworkError {
                 detail: String::new(),
-            })?
-        {
+            }
+        })? {
             if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
+                diag_warn!("profile", "subscription payload for {id} exceeded 16 MiB limit");
                 return Err(AppNotice::InvalidConfigYAML);
             }
             bytes.extend_from_slice(&chunk);
         }
-        let yaml = String::from_utf8(bytes).map_err(|_| AppNotice::InvalidConfigYAML)?;
+        let yaml = String::from_utf8(bytes).map_err(|e| {
+            diag_error!("profile", "subscription payload for {id} is not valid UTF-8: {e}");
+            AppNotice::InvalidConfigYAML
+        })?;
         Self::store(path, &Profile { yaml, etag, usage })?;
+        diag_info!("profile", "plan {id} synced and stored at {}", path.display());
         Ok(true)
     }
 }

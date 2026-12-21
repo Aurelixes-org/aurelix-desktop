@@ -1,4 +1,4 @@
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_error, diag_warn, AppNotice};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{client::conn::http1, Method, Request, StatusCode};
@@ -35,16 +35,26 @@ impl MihomoClient {
         path: &str,
         body: Bytes,
     ) -> Result<Bytes, AppNotice> {
+        let method_str = method.clone();
         timeout(Duration::from_secs(5), async {
-            let stream = self
-                .open()
-                .await
-                .map_err(|_| AppNotice::KernelUnavailable)?;
+            let stream = self.open().await.map_err(|e| {
+                diag_error!(
+                    "mihomo-ipc",
+                    "{method_str} {path} open {} failed: {e}",
+                    self.endpoint.display()
+                );
+                AppNotice::KernelUnavailable
+            })?;
             let (mut sender, conn) = http1::handshake(TokioIo::new(stream))
                 .await
-                .map_err(|_| AppNotice::KernelNotReady)?;
+                .map_err(|e| {
+                    diag_error!("mihomo-ipc", "{method_str} {path} http1 handshake failed: {e}");
+                    AppNotice::KernelNotReady
+                })?;
             tokio::spawn(async move {
-                let _ = conn.await;
+                if let Err(e) = conn.await {
+                    diag_warn!("mihomo-ipc", "http1 connection closed with error: {e}");
+                }
             });
             let request = Request::builder()
                 .method(method)
@@ -52,13 +62,18 @@ impl MihomoClient {
                 .header("Host", "localhost")
                 .header("Content-Type", "application/json")
                 .body(Full::new(body))
-                .map_err(|_| AppNotice::KernelNotReady)?;
-            let response = sender
-                .send_request(request)
-                .await
-                .map_err(|_| AppNotice::KernelNotReady)?;
+                .map_err(|e| {
+                    diag_error!("mihomo-ipc", "{method_str} {path} build request failed: {e}");
+                    AppNotice::KernelNotReady
+                })?;
+            let response = sender.send_request(request).await.map_err(|e| {
+                diag_error!("mihomo-ipc", "{method_str} {path} send failed: {e}");
+                AppNotice::KernelNotReady
+            })?;
             if !response.status().is_success() {
-                return Err(if response.status() == StatusCode::BAD_REQUEST {
+                let status = response.status();
+                diag_error!("mihomo-ipc", "{method_str} {path} -> HTTP {}", status.as_u16());
+                return Err(if status == StatusCode::BAD_REQUEST {
                     AppNotice::InvalidConfigYAML
                 } else {
                     AppNotice::KernelNotReady
@@ -68,10 +83,16 @@ impl MihomoClient {
                 .collect()
                 .await
                 .map(|body| body.to_bytes())
-                .map_err(|_| AppNotice::KernelNotReady)
+                .map_err(|e| {
+                    diag_error!("mihomo-ipc", "{method_str} {path} read body failed: {e}");
+                    AppNotice::KernelNotReady
+                })
         })
         .await
-        .map_err(|_| AppNotice::KernelNotReady)?
+        .map_err(|_| {
+            diag_error!("mihomo-ipc", "{method_str} {path} timed out after 5s");
+            AppNotice::KernelNotReady
+        })?
     }
     pub async fn reload(&self, config_path: &str) -> Result<(), AppNotice> {
         let payload = serde_json::json!({"path":config_path}).to_string();
@@ -94,7 +115,10 @@ impl MihomoClient {
             }
         })
         .await
-        .map_err(|_| AppNotice::KernelNotReady)
+        .map_err(|_| {
+            diag_error!("mihomo-ipc", "wait_ready timed out after 12s");
+            AppNotice::KernelNotReady
+        })
     }
     pub async fn subscribe(&self, feed: Feed) -> Result<WebSocketStream<Stream>, AppNotice> {
         let url = match feed {
@@ -103,17 +127,23 @@ impl MihomoClient {
             Feed::Logs => "ws://localhost/logs",
         };
         timeout(Duration::from_secs(4), async {
-            let stream = self
-                .open()
-                .await
-                .map_err(|_| AppNotice::KernelUnavailable)?;
+            let stream = self.open().await.map_err(|e| {
+                diag_error!("mihomo-ipc", "subscribe {url} open failed: {e}");
+                AppNotice::KernelUnavailable
+            })?;
             client_async(url, stream)
                 .await
                 .map(|(socket, _)| socket)
-                .map_err(|_| AppNotice::KernelNotReady)
+                .map_err(|e| {
+                    diag_error!("mihomo-ipc", "subscribe {url} ws handshake failed: {e}");
+                    AppNotice::KernelNotReady
+                })
         })
         .await
-        .map_err(|_| AppNotice::KernelNotReady)?
+        .map_err(|_| {
+            diag_error!("mihomo-ipc", "subscribe {url} timed out after 4s");
+            AppNotice::KernelNotReady
+        })?
     }
 }
 pub enum Feed {

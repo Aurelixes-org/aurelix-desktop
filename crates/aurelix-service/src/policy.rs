@@ -94,15 +94,7 @@ impl Account {
         let plan = self
             .memberships
             .iter()
-            .find(|p| {
-                p.membership_id == id
-                    && match p.service_state {
-                        Some(ServiceState::Active) => true,
-                        None => matches!(p.status, Status::Applied | Status::Partial),
-                        _ => false,
-                    }
-                    && p.expires_at.is_none_or(|at| at > now)
-            })
+            .find(|p| p.membership_id == id && p.is_active(now))
             .ok_or(if connected {
                 AppNotice::AutoDisconnectedPlanExpired
             } else {
@@ -129,8 +121,33 @@ impl Account {
         }
         Ok(plan)
     }
+
+    pub fn active_plan(&self, preferred_id: Option<Uuid>, now: DateTime<Utc>) -> Option<&Plan> {
+        if self.user.status != UserStatus::Active {
+            return None;
+        }
+        if let Some(id) = preferred_id {
+            if let Some(plan) = self
+                .memberships
+                .iter()
+                .find(|p| p.membership_id == id && p.is_active(now))
+            {
+                return Some(plan);
+            }
+        }
+        self.memberships.iter().find(|p| p.is_active(now))
+    }
 }
 impl Plan {
+    pub fn is_active(&self, now: DateTime<Utc>) -> bool {
+        let state_active = match self.service_state {
+            Some(ServiceState::Active) => true,
+            None => matches!(self.status, Status::Applied | Status::Partial),
+            _ => false,
+        };
+        state_active && self.expires_at.is_none_or(|at| at > now)
+    }
+
     pub fn check_device(&self, devices: &[Device]) -> Result<(), AppNotice> {
         if self.bound_device_count == Some(0)
             || !devices
@@ -199,5 +216,74 @@ mod tests {
             account.eligible(id, Utc::now(), true),
             Err(AppNotice::AutoDisconnectedPlanExpired)
         ));
+    }
+
+    #[test]
+    fn active_plan_selection_requires_active_user_and_plan() {
+        let now = Utc::now();
+        let expired_id = Uuid::from_u128(10);
+        let first_active_id = Uuid::from_u128(11);
+        let second_active_id = Uuid::from_u128(12);
+
+        let expired = Plan {
+            membership_id: expired_id,
+            plan_name: "Expired".into(),
+            expires_at: Some(now - chrono::Duration::seconds(1)),
+            status: Status::Applied,
+            service_state: Some(ServiceState::Active),
+            monthly_traffic_bytes: None,
+            used_traffic_bytes: None,
+            bound_device_count: None,
+        };
+        let first_active = Plan {
+            membership_id: first_active_id,
+            plan_name: "First".into(),
+            expires_at: Some(now + chrono::Duration::hours(1)),
+            status: Status::Applied,
+            service_state: Some(ServiceState::Active),
+            monthly_traffic_bytes: None,
+            used_traffic_bytes: None,
+            bound_device_count: None,
+        };
+        let second_active = Plan {
+            membership_id: second_active_id,
+            plan_name: "Second".into(),
+            expires_at: None,
+            status: Status::Partial,
+            service_state: None,
+            monthly_traffic_bytes: None,
+            used_traffic_bytes: None,
+            bound_device_count: None,
+        };
+
+        let mut account = Account {
+            user: User {
+                status: UserStatus::Disabled,
+            },
+            memberships: vec![expired.clone(), first_active.clone(), second_active.clone()],
+            traffic: None,
+        };
+        assert!(account.active_plan(None, now).is_none());
+
+        account.user.status = UserStatus::Active;
+        assert_eq!(
+            account.active_plan(None, now).map(|p| p.membership_id),
+            Some(first_active_id)
+        );
+        assert_eq!(
+            account
+                .active_plan(Some(second_active_id), now)
+                .map(|p| p.membership_id),
+            Some(second_active_id)
+        );
+        assert_eq!(
+            account
+                .active_plan(Some(expired_id), now)
+                .map(|p| p.membership_id),
+            Some(first_active_id)
+        );
+
+        account.memberships = vec![expired];
+        assert!(account.active_plan(Some(expired_id), now).is_none());
     }
 }

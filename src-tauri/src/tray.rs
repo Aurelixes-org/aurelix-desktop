@@ -369,6 +369,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                     Err(aurelix_shared::AppNotice::NoActivePlan)
                 };
                 if let Err(err) = res {
+                    aurelix_shared::diag_error!("tray", "toggle kernel failed: {err:?}");
                     let _ = app.emit("notice", err);
                 }
             });
@@ -387,6 +388,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                     ..Changes::default()
                 };
                 if let Err(err) = runtime.preferences(&app, changes).await {
+                    aurelix_shared::diag_error!("tray", "toggle system proxy failed: {err:?}");
                     let _ = app.emit("notice", err);
                 }
             });
@@ -405,6 +407,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                     ..Changes::default()
                 };
                 if let Err(err) = runtime.preferences(&app, changes).await {
+                    aurelix_shared::diag_error!("tray", "toggle tun failed: {err:?}");
                     let _ = app.emit("notice", err);
                 }
             });
@@ -423,6 +426,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                     ..Changes::default()
                 };
                 if let Err(err) = runtime.preferences(&app, changes).await {
+                    aurelix_shared::diag_error!("tray", "switch mode failed: {err:?}");
                     let _ = app.emit("notice", err);
                 }
             });
@@ -433,6 +437,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                 let mut runtime = controller.runtime.lock().await;
                 if let Some(plan_id) = runtime.state.prefs.active_plan_id {
                     if let Err(err) = runtime.sync(&app, plan_id).await {
+                        aurelix_shared::diag_error!("tray", "sync plan {plan_id} failed: {err:?}");
                         let _ = app.emit("notice", err);
                     }
                 }
@@ -447,7 +452,8 @@ fn handle_menu_event(app: AppHandle, id: String) {
                         Ok(None) => {
                             let _ = app.emit("notice", serde_json::json!({"kind": "upToDate"}));
                         }
-                        Err(_) => {
+                        Err(err) => {
+                            aurelix_shared::diag_error!("tray", "update check failed: {err}");
                             let _ = app.emit(
                                 "notice",
                                 aurelix_shared::AppNotice::NetworkError {
@@ -457,7 +463,9 @@ fn handle_menu_event(app: AppHandle, id: String) {
                         }
                         Ok(Some(_)) => {}
                     },
-                    Err(_) => {}
+                    Err(err) => {
+                        aurelix_shared::diag_error!("tray", "updater init failed: {err}");
+                    }
                 }
             });
         }
@@ -470,6 +478,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                     let controller = app.state::<AppController>();
                     let mut runtime = controller.runtime.lock().await;
                     if let Err(err) = runtime.select(&app, fav.group, fav.node).await {
+                        aurelix_shared::diag_error!("tray", "select favorite node failed: {err:?}");
                         let _ = app.emit("notice", err);
                     }
                 });

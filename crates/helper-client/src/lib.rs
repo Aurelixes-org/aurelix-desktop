@@ -1,4 +1,4 @@
-use aurelix_shared::{AppNotice,ProxyMode};
+use aurelix_shared::{diag_error, diag_info, diag_warn, AppNotice, ProxyMode};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use std::{io, path::PathBuf, pin::Pin, time::Duration};
@@ -76,41 +76,52 @@ async fn connect()->io::Result<Stream>{
 pub struct PrivilegedHelperClient;
 impl PrivilegedHelperClient{
     async fn begin(request:Request)->Result<(Value,BufReader<Stream>),AppNotice>{
-        let mut socket=connect().await.map_err(|_|AppNotice::TunHelperRequired)?;
-        write_frame(&mut socket,&request).await.map_err(|_|AppNotice::HelperDaemonDidNotStart)?;
+        let mut socket=connect().await.map_err(|e|{diag_warn!("helper-client","connect failed: {e}");AppNotice::TunHelperRequired})?;
+        write_frame(&mut socket,&request).await.map_err(|e|{diag_error!("helper-client","write_frame failed: {e}");AppNotice::HelperDaemonDidNotStart})?;
         let mut reader=BufReader::new(socket);
-        let frame=read_frame(&mut reader).await.map_err(|_|AppNotice::HelperDaemonDidNotStart)?;
-        let reply:Response=serde_json::from_slice(&frame).map_err(|_|AppNotice::HelperDaemonDidNotStart)?;
+        let frame=read_frame(&mut reader).await.map_err(|e|{diag_error!("helper-client","read_frame failed: {e}");AppNotice::HelperDaemonDidNotStart})?;
+        let reply:Response=serde_json::from_slice(&frame).map_err(|e|{diag_error!("helper-client","decode response failed: {e}");AppNotice::HelperDaemonDidNotStart})?;
         Ok((reply.result?,reader))
     }
     pub async fn call(request:Request)->Result<Value,AppNotice>{
-        tokio::time::timeout(Duration::from_secs(35),Self::begin(request)).await.map_err(|_|AppNotice::HelperDaemonDidNotStart)?.map(|(v,_)|v)
+        tokio::time::timeout(Duration::from_secs(35),Self::begin(request)).await.map_err(|_|{diag_error!("helper-client","call timed out after 35s");AppNotice::HelperDaemonDidNotStart})?.map(|(v,_)|v)
     }
     pub async fn subscribe(feed:Feed)->Result<BufReader<Stream>,AppNotice>{
-        tokio::time::timeout(Duration::from_secs(5),Self::begin(Request::Subscribe{feed})).await.map_err(|_|AppNotice::KernelNotReady)?.map(|(_,stream)|stream)
+        tokio::time::timeout(Duration::from_secs(5),Self::begin(Request::Subscribe{feed})).await.map_err(|_|{diag_error!("helper-client","subscribe timed out after 5s");AppNotice::KernelNotReady})?.map(|(_,stream)|stream)
     }
     pub fn stop_mihomo_synchronously()->Result<(),AppNotice>{
         // Safe even when called by an exit callback already on the async runtime.
         std::thread::spawn(||{
-            let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|AppNotice::HelperDaemonDidNotStart)?;
-            rt.block_on(async{tokio::time::timeout(Duration::from_secs(1),Self::call(Request::StopMihomo)).await.map_err(|_|AppNotice::HelperDaemonDidNotStart)?.map(|_|())})
-        }).join().map_err(|_|AppNotice::HelperDaemonDidNotStart)?
+            let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|{diag_error!("helper-client","build sync rt failed: {e}");AppNotice::HelperDaemonDidNotStart})?;
+            rt.block_on(async{tokio::time::timeout(Duration::from_secs(1),Self::call(Request::StopMihomo)).await.map_err(|_|{diag_warn!("helper-client","stop_mihomo_synchronously timed out");AppNotice::HelperDaemonDidNotStart})?.map(|_|())})
+        }).join().map_err(|_|{diag_error!("helper-client","stop_mihomo_synchronously thread panicked");AppNotice::HelperDaemonDidNotStart})?
     }
 }
 pub struct HelperServiceManager;
 impl HelperServiceManager{
     pub async fn install()->Result<(),AppNotice>{
+        diag_info!("helper-client","installing helper service");
         Self::manage(true).await?;
         for _ in 0..40{
-            if PrivilegedHelperClient::call(Request::Ping).await.is_ok(){return Ok(())}
+            if PrivilegedHelperClient::call(Request::Ping).await.is_ok(){
+                diag_info!("helper-client","helper service ping succeeded");
+                return Ok(())
+            }
             tokio::time::sleep(Duration::from_millis(125)).await;
         }
+        diag_error!("helper-client","helper service did not respond to ping after install");
         Err(AppNotice::HelperDaemonDidNotStart)
     }
-    pub async fn uninstall()->Result<(),AppNotice>{Self::manage(false).await}
+    pub async fn uninstall()->Result<(),AppNotice>{
+        diag_info!("helper-client","uninstalling helper service");
+        Self::manage(false).await
+    }
     async fn manage(install:bool)->Result<(),AppNotice>{
-        tokio::task::spawn_blocking(move||manage(install)).await.map_err(|_|AppNotice::HelperDaemonDidNotStart)?
-            .map_err(|e|AppNotice::HelperInstallFailed{detail:e.raw_os_error().map(|n|n.to_string()).unwrap_or_default()})
+        tokio::task::spawn_blocking(move||manage(install)).await.map_err(|e|{diag_error!("helper-client","manage join failed: {e}");AppNotice::HelperDaemonDidNotStart})?
+            .map_err(|e|{
+                diag_error!("helper-client","manage(install={install}) failed: {e}");
+                AppNotice::HelperInstallFailed{detail:e.raw_os_error().map(|n|n.to_string()).unwrap_or_default()}
+            })
     }
 }
 fn sidecar()->io::Result<PathBuf>{
