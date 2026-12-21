@@ -31,9 +31,20 @@ export function clearSession(){
  useLogs.setState({entries:[]});useConnections.setState({connections:[],uploadTotal:0,downloadTotal:0});useTraffic.setState({up:0,down:0,history:[]});
 }
 function isDiagEnabled(){return useApp.getState().desktop?.debugLog ?? import.meta.env.DEV}
-export function diagInfo(scope:string,...args:unknown[]){if(isDiagEnabled())console.info(`[aurelix][${scope}]`,...args)}
-export function diagWarn(scope:string,...args:unknown[]){if(isDiagEnabled())console.warn(`[aurelix][${scope}]`,...args)}
-export function diagError(scope:string,...args:unknown[]){if(isDiagEnabled())console.error(`[aurelix][${scope}]`,...args)}
+function formatDiagArgs(args:unknown[]){
+ return args.map(a=>{
+  if(typeof a==="string")return a;
+  if(a instanceof Error)return `${a.name}: ${a.message}`;
+  try{return JSON.stringify(a)}catch{return String(a)}
+ }).join(" ");
+}
+function forwardDiag(level:"INFO"|"WARN"|"ERROR",scope:string,args:unknown[]){
+ if(!isTauri())return;
+ void invoke("frontend_log",{level,scope,message:formatDiagArgs(args)}).catch(()=>{});
+}
+export function diagInfo(scope:string,...args:unknown[]){if(isDiagEnabled()){console.info(`[aurelix][${scope}]`,...args);forwardDiag("INFO",scope,args)}}
+export function diagWarn(scope:string,...args:unknown[]){if(isDiagEnabled()){console.warn(`[aurelix][${scope}]`,...args);forwardDiag("WARN",scope,args)}}
+export function diagError(scope:string,...args:unknown[]){if(isDiagEnabled()){console.error(`[aurelix][${scope}]`,...args);forwardDiag("ERROR",scope,args)}}
 export function report(error:unknown){
  diagError("app",error);
  const kind=(error as AppNotice)?.kind;
@@ -105,5 +116,10 @@ export function startDesktopListeners(){
    useAccount.setState({authenticated:false,isRestoringSession:false});
   }
  });
+ const onError=(e:ErrorEvent)=>{diagError("window",e.message,e.error)};
+ const onRejection=(e:PromiseRejectionEvent)=>{diagError("promise",e.reason)};
+ window.addEventListener("error",onError);
+ window.addEventListener("unhandledrejection",onRejection);
+ cleanups.push(()=>{window.removeEventListener("error",onError);window.removeEventListener("unhandledrejection",onRejection)});
  return ()=>{closed=true;for(const stop of cleanups)stop()};
 }

@@ -351,6 +351,17 @@ pub fn tray_labels(app: AppHandle, labels: BTreeMap<String, String>) {
 }
 
 #[tauri::command]
+pub fn frontend_log(level: String, scope: String, message: String) {
+    let lvl = match level.as_str() {
+        "ERROR" => "ERROR",
+        "WARN" => "WARN",
+        _ => "INFO",
+    };
+    let scoped = format!("ui:{scope}");
+    aurelix_shared::diag::emit(lvl, &scoped, format_args!("{message}"));
+}
+
+#[tauri::command]
 pub fn quit(app: AppHandle) {
     exit_cleanup::run(&app);
     app.exit(0);

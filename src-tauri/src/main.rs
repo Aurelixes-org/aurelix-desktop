@@ -65,6 +65,7 @@ fn main() {
             commands::check_update,
             commands::open_data_dir,
             commands::tray_labels,
+            commands::frontend_log,
             commands::quit,
         ])
         .setup(|app| {

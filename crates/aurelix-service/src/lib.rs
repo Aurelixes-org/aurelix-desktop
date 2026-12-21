@@ -175,10 +175,14 @@ impl LiveAurelixApi {
         Ok(Self {
             endpoint: Url::parse(base_url()).map_err(|_| AppNotice::KernelUnavailable)?,
             http: reqwest::Client::builder()
+                .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(20))
                 .build()
-                .map_err(|_| AppNotice::KernelUnavailable)?,
+                .map_err(|e| {
+                    diag_error!("api", "failed to build http client: {e}");
+                    AppNotice::KernelUnavailable
+                })?,
         })
     }
     pub fn request(

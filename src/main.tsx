@@ -4,7 +4,7 @@ import {isTauri} from "@tauri-apps/api/core";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {catalog} from "./i18n/catalog";
 import {useLocale,usePreferences} from "./stores/preferences";
-import {command,refresh,report,startDesktopListeners,useAccount,useApp} from "./stores/desktop";
+import {command,diagWarn,refresh,report,startDesktopListeners,useAccount,useApp} from "./stores/desktop";
 import {LoginView} from "./views/LoginView";
 import {MainLayout} from "./views/MainLayout";
 import {Banner,BrandMark,Spinner} from "./components/common";
@@ -26,7 +26,7 @@ function App(){
   const media=matchMedia("(prefers-color-scheme: light)");
   const apply=()=>{document.documentElement.dataset.theme=theme==="system"?(media.matches?"light":"dark"):theme;};
   apply();media.addEventListener("change",apply);
-  if(isTauri())void getCurrentWindow().setTheme(theme==="system"?null:theme).catch(report);
+  if(isTauri())void getCurrentWindow().setTheme(theme==="system"?null:theme).catch(err=>diagWarn("window","setTheme failed",err));
   return()=>media.removeEventListener("change",apply)
  },[theme]);
  useEffect(()=>{const quit=(e:KeyboardEvent)=>{if(isTauri()&&e.ctrlKey&&e.key.toLowerCase()==="q"){e.preventDefault();void command("quit").catch(report)}};window.addEventListener("keydown",quit);return()=>window.removeEventListener("keydown",quit)},[]);
