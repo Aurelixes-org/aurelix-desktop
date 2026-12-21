@@ -15,7 +15,7 @@ use chrono::Utc;
 use helper_client::{PrivilegedHelperClient as Helper,Request};
 use mihomo_core::{client::MihomoClient,process::MihomoProcessManager,MihomoYAMLProxyParser};
 use serde_json::Value;
-use std::{collections::BTreeMap,fs,io,path::{Path,PathBuf},sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
+use std::{fs,io,path::PathBuf,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
 use tauri::{AppHandle,Emitter,Manager};
 use tokio::{sync::{Mutex,Semaphore},task::JoinHandle};
 use uuid::Uuid;

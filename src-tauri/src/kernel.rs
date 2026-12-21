@@ -6,7 +6,7 @@ use mihomo_core::client::{Feed,MihomoClient};
 use percent_encoding::{utf8_percent_encode,NON_ALPHANUMERIC};
 use serde_json::{json,Value};
 use std::{path::PathBuf,time::Duration};
-use tauri::{AppHandle,Emitter,Manager};
+use tauri::{AppHandle,Emitter};
 use tokio::{io::AsyncBufReadExt,task::JoinHandle};
 use futures_util::StreamExt;
 use uuid::Uuid;
