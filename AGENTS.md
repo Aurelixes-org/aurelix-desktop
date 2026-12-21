@@ -19,7 +19,7 @@ This file defines the engineering rules, architectural boundaries, and workflows
   - Linux: `.deb`, `.rpm`, and `AppImage` + Tauri Updater.
 - **Tech Stack**: **Tauri v2 (Rust backend + React 19 + TypeScript + Vite)**.
   - **Forbidden**: Electron, raw Node.js runtime bundled in production, or macOS-only APIs.
-- **Kernel**: Official unmodified **Mihomo `v1.19.35`** (`https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35`), bundled as a Tauri sidecar binary per target triple (`mihomo-x86_64-pc-windows-msvc.exe`, `mihomo-aarch64-pc-windows-msvc.exe`, `mihomo-x86_64-unknown-linux-gnu`, `mihomo-aarch64-unknown-linux-gnu`).
+- **Kernel**: Official unmodified **Mihomo `v1.19.35`** (`https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35`), bundled as a Tauri sidecar binary named `aurelix-core` per target triple (`aurelix-core-x86_64-pc-windows-msvc.exe`, `aurelix-core-aarch64-pc-windows-msvc.exe`, `aurelix-core-x86_64-unknown-linux-gnu`, `aurelix-core-aarch64-unknown-linux-gnu`), alongside `aurelix-helper-<triple>[.exe]`.
 - **Fixed Build-Time Environment Configuration (Non-User-Editable)**:
   - `VITE_AURELIX_API_BASE_URL` / Rust `AURELIX_API_BASE_URL`: default `https://portal.aurelixes.com`
   - `VITE_AURELIX_REGISTER_URL`: default `https://portal.aurelixes.com/register`
@@ -131,8 +131,23 @@ All UI views under `src/` must directly reuse the Aurelix main site's **Vantage*
   - `docs/contracts/sync-and-mapping.md` — SSOT contract sync, Zod & Rust `serde` mapping, all Control API endpoints & error codes.
   - `docs/security/auth-and-devices.md` — OAuth PKCE, OS Keyring, HWID, per-plan device binding, 30s active connection guard & remote-kick enforcement.
   - `docs/prompts/one-shot-implementation-prompt.md` — Self-contained master prompt to generate the full Windows & Linux 1:1 client.
+  - `docs/release-runbook.md` — Standard release SOP (`release` branch, `package.json` version gate, 4-platform CI build, Cloudflare R2 hosting & latest-10 retention, rollback, and secrets).
 
-## 6. Verification Before Finishing Any Task
+## 6. Release & Distribution Standard
+
+- **Release Branch & Trigger Gate**:
+  - Production releases run exclusively from the `release` branch via `.github/workflows/release.yml` (plus manual `workflow_dispatch` fallback).
+  - A push to `release` triggers build & publish **only when `package.json`'s `version` field changes** compared to the previous commit (or on initial `release` branch creation). Non-version edits to `package.json` are automatically skipped by the `check-version` job.
+  - `package.json` `version` is the single version source of truth; CI automatically syncs it into `Cargo.toml` and `src-tauri/tauri.conf.json` before building.
+- **4-Platform Matrix**: `linux-x86_64` (`.deb`, `.rpm`, `.AppImage`), `linux-aarch64` (`.deb`, `.rpm`, `.AppImage`), `windows-x86_64` (NSIS `.exe`, `.msi`), `windows-aarch64` (NSIS `.exe`, `.msi`), all signed with the Tauri Updater minisign keypair (`TAURI_SIGNING_PRIVATE_KEY` in GitHub Repository Secrets — **never** committed to Git).
+- **Cloudflare R2 Primary Hosting & Retention**:
+  - Installers and `.sig` files are uploaded to Cloudflare R2 under `desktop/v<version>/<filename>` (`Cache-Control: public, max-age=31536000, immutable`) and exposed via `https://releases.aurelixes.com/desktop/v<version>/<filename>`.
+  - `desktop/latest.json` (`Cache-Control: no-cache, no-store, must-revalidate`) is generated and uploaded atomically with all updater URLs pointing directly to R2.
+  - R2 automatically retains only the **latest 10 SemVer versions** under `desktop/v*/` and prunes older version directories via `scripts/publish-release-r2.mjs --keep 10`.
+  - GitHub Release `v<version>` is published in parallel on the `release` commit for release history and notes.
+- **Full Runbook**: Always follow `docs/release-runbook.md` for version bumps, secret rotation, verification, and rollback.
+
+## 7. Verification Before Finishing Any Task
 
 - Run `cargo test --workspace` (when Rust crates exist/change).
 - Run `npm run typecheck && npm run build` (when frontend code exists/changes).
