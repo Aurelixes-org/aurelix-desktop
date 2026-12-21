@@ -18,6 +18,12 @@ impl Auth {
     }
 }
 #[tauri::command]
+pub async fn has_session(auth: State<'_, Auth>) -> bool {
+    let exists = auth.session.has_session().await;
+    diag_info!("auth", "local session check: has_session={exists}");
+    exists
+}
+#[tauri::command]
 pub async fn password_login(
     auth: State<'_, Auth>,
     email: String,

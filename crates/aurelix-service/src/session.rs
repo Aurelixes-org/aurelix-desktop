@@ -63,6 +63,20 @@ impl AuthSessionManager {
             }
         }
     }
+    pub async fn has_session(&self) -> bool {
+        let _lock = self.gate.lock().await;
+        let Ok(entry) = self.entry().await else {
+            return false;
+        };
+        match Self::load(entry) {
+            Ok(tokens) => {
+                tokens.token_type == TokenType::Bearer
+                    && !tokens.access_token.is_empty()
+                    && !tokens.refresh_token.is_empty()
+            }
+            Err(_) => false,
+        }
+    }
     pub async fn login(&self, email: String, password: String) -> Result<(), AppNotice> {
         diag_info!("auth", "password login requested");
         let _lock = self.gate.lock().await;
@@ -324,6 +338,16 @@ mod tests {
             session.account().await.unwrap_err(),
             AppNotice::SessionExpired
         );
+        assert!(!session.has_session().await);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn has_session_reflects_local_keyring_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = manager(&listener).await;
+        assert!(session.has_session().await);
+        AuthSessionManager::clear(session.entry().await.unwrap()).unwrap();
+        assert!(!session.has_session().await);
     }
 }

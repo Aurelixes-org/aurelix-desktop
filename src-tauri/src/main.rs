@@ -38,6 +38,7 @@ fn main() {
         .manage(auth::Auth::new().expect("auth initialization"))
         .manage(tray::TrayLabels::default())
         .invoke_handler(tauri::generate_handler![
+            auth::has_session,
             auth::password_login,
             auth::device,
             auth::oauth,

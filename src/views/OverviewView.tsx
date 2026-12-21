@@ -74,7 +74,8 @@ function Plans({account,plans}:{account:Account;plans:Plan[]}){
  }):<Empty title={t.trafficPackEmptyTitle} detail={t.trafficPackEmptySubtitle}/>}</>}</Panel>
 }
 export function OverviewView(){
- const account=useAccount(s=>s.account);if(!account)return null;
+ const {t}=useCopy(),account=useAccount(s=>s.account);
+ if(!account)return <Page title="navOverview"><Upgrade/><Hero plans={[]}/><Panel><div className="inline"><Spinner/><span>{t.loading}</span></div></Panel></Page>;
  const plans=account.memberships.filter(active);
  return <Page title="navOverview"><Upgrade/><Hero plans={plans}/><AccountCard account={account} plans={plans}/><Plans account={account} plans={plans}/></Page>
 }

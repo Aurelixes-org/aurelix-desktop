@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { clientAccountSummarySchema, clientDeviceListSchema, type Account, type DeviceList } from "../contracts/validators.js";
@@ -19,7 +19,7 @@ export interface Connection {id:string;metadata:{host?:string;destinationIP?:str
 export interface Connections {connections:Connection[]|null;uploadTotal:number;downloadTotal:number}
 export interface Log {id:number;at:number;type:string;payload:string}
 export const useApp=create<{desktop:DesktopState|null; error:unknown; upgrade:boolean; device:Device|null; banner:number}>(()=>({desktop:null,error:null,upgrade:false,device:null,banner:0}));
-export const useAccount=create<{account:Account|null;devices:DeviceList["devices"]}>(()=>({account:null,devices:[]}));
+export const useAccount=create<{account:Account|null;devices:DeviceList["devices"];authenticated:boolean;isRestoringSession:boolean}>(()=>({account:null,devices:[],authenticated:false,isRestoringSession:isTauri()}));
 export const useProxies=create<ProxyList & {pings:Record<string,number|null|"pending">}>(()=>({proxies:[],groups:[],pings:{}}));
 export const useTraffic=create<Traffic & {history:Traffic[]}>(()=>({up:0,down:0,history:[]}));
 export const useConnections=create<Connections>(()=>({connections:[],uploadTotal:0,downloadTotal:0}));
@@ -27,7 +27,7 @@ export const useLogs=create<{entries:Log[]}>(()=>({entries:[]}));
 let logIndex=0, generation=0, refreshSeq=0, proxySeq=0;
 export function clearSession(){
  generation++;refreshSeq++;proxySeq++;
- useAccount.setState({account:null,devices:[]});useProxies.setState({proxies:[],groups:[],pings:{}});
+ useAccount.setState({account:null,devices:[],authenticated:false,isRestoringSession:false});useProxies.setState({proxies:[],groups:[],pings:{}});
  useLogs.setState({entries:[]});useConnections.setState({connections:[],uploadTotal:0,downloadTotal:0});useTraffic.setState({up:0,down:0,history:[]});
 }
 function isDiagEnabled(){return useApp.getState().desktop?.debugLog ?? import.meta.env.DEV}
@@ -53,7 +53,7 @@ export async function refresh(){
  const prior=useAccount.getState().account;
  if(prior && prior.user.id!==account.user.id)clearSession();
  const epoch=generation;
- useAccount.setState({account});
+ useAccount.setState({account,authenticated:true,isRestoringSession:false});
  const devices=await command<unknown>("devices");
  if(!clientDeviceListSchema(devices))throw {kind:"serverError",statusCode:200};
  if(epoch===generation && useAccount.getState().account?.user.id===account.user.id)useAccount.setState({devices:devices.devices});
@@ -96,6 +96,14 @@ export function startDesktopListeners(){
  register<AppNotice|null>("deep-link-auth",err=>{if(err)report(err);else void refresh().catch(report)});
  void command<Device>("device").then(device=>{if(!closed)useApp.setState({device})}).catch(report);
  void command<DesktopState>("desktop_state").then(s=>{if(!closed&&!stateReceived)applyDesktop(s)}).catch(report);
- void refresh().catch(e=>{if(!closed && e?.kind!=="sessionExpired")report(e)});
+ void command<boolean>("has_session").catch(err=>{diagWarn("auth","has_session check failed",err);return false}).then(hasLocal=>{
+  if(closed)return;
+  if(hasLocal){
+   useAccount.setState({authenticated:true,isRestoringSession:false});
+   void refresh().catch(e=>{if(!closed && e?.kind!=="sessionExpired")report(e)});
+  }else{
+   useAccount.setState({authenticated:false,isRestoringSession:false});
+  }
+ });
  return ()=>{closed=true;for(const stop of cleanups)stop()};
 }
