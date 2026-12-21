@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "identifier": "link.aurelixes.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "cargo build -p aurelix-helper && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "cargo build -p aurelix-helper --release && npm run build",
     "frontendDist": "../dist"
   },
   "app": {

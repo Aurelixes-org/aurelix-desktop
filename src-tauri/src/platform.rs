@@ -8,6 +8,22 @@ use crate::state::Preferences;
 const GEODATA_FILES: &[&str] = &["GeoSite.dat", "GeoIP.dat"];
 const MIN_GEODATA_BYTES: u64 = 64 * 1024;
 
+pub fn geodata_dir(app: &AppHandle) -> Option<PathBuf> {
+    let resource_dir = app.path().resource_dir().ok();
+    let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+    let candidates = [
+        resource_dir.as_ref().map(|d| d.join("resources")),
+        resource_dir,
+        Some(dev_dir),
+    ];
+    candidates.into_iter().flatten().find(|dir| {
+        GEODATA_FILES.iter().all(|name| {
+            fs::metadata(dir.join(name))
+                .is_ok_and(|m| m.is_file() && m.len() >= MIN_GEODATA_BYTES)
+        })
+    })
+}
+
 pub fn ensure_geodata(app: &AppHandle, target_dir: &Path) {
     let resource_dir = app.path().resource_dir().ok();
     let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");

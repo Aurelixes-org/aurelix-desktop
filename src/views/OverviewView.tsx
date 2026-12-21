@@ -7,7 +7,7 @@ import {Dialog,Empty,Modes,Page,Panel,Rates,Segment,Spinner,StatusIcon,Toggle,Up
 import {command,loadProxies,preferences,refresh,report,useAccount,useApp,useProxies} from "../stores/desktop";
 type Plan=Account["memberships"][number];
 type BoundDevice=DeviceList["devices"][number];
-function active(p:Plan){return p.serviceState?p.serviceState==="active":["applied","partial"].includes(p.status)}
+function active(p:Plan){const stateOk=p.serviceState?["active","limited","preparing"].includes(p.serviceState):["applied","partial","pending"].includes(p.status);const expiresMs=Date.parse(p.expiresAt);return stateOk&&(!Number.isFinite(expiresMs)||expiresMs>Date.now())}
 function currentPlanName(p:Plan,locale:string){return (locale==="en"&&p.planNameEn)||p.planName}
 function Hero({plans}:{plans:Plan[]}){
  const {t}=useCopy(),s=useApp(s=>s.desktop),os=useApp(s=>s.device?.osVersion),groups=useProxies(s=>s.groups);

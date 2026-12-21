@@ -99,9 +99,9 @@ impl PrivilegedHelperClient{
 }
 pub struct HelperServiceManager;
 impl HelperServiceManager{
-    pub async fn install()->Result<(),AppNotice>{
-        diag_info!("helper-client","installing helper service");
-        Self::manage(true).await?;
+    pub async fn install(geodata_dir:Option<PathBuf>)->Result<(),AppNotice>{
+        diag_info!("helper-client","installing helper service (geodata_dir={geodata_dir:?})");
+        Self::manage(true,geodata_dir).await?;
         for _ in 0..40{
             if PrivilegedHelperClient::call(Request::Ping).await.is_ok(){
                 diag_info!("helper-client","helper service ping succeeded");
@@ -114,10 +114,10 @@ impl HelperServiceManager{
     }
     pub async fn uninstall()->Result<(),AppNotice>{
         diag_info!("helper-client","uninstalling helper service");
-        Self::manage(false).await
+        Self::manage(false,None).await
     }
-    async fn manage(install:bool)->Result<(),AppNotice>{
-        tokio::task::spawn_blocking(move||manage(install)).await.map_err(|e|{diag_error!("helper-client","manage join failed: {e}");AppNotice::HelperDaemonDidNotStart})?
+    async fn manage(install:bool,geodata_dir:Option<PathBuf>)->Result<(),AppNotice>{
+        tokio::task::spawn_blocking(move||manage(install,geodata_dir)).await.map_err(|e|{diag_error!("helper-client","manage join failed: {e}");AppNotice::HelperDaemonDidNotStart})?
             .map_err(|e|{
                 diag_error!("helper-client","manage(install={install}) failed: {e}");
                 AppNotice::HelperInstallFailed{detail:e.raw_os_error().map(|n|n.to_string()).unwrap_or_default()}
@@ -126,17 +126,34 @@ impl HelperServiceManager{
 }
 fn sidecar()->io::Result<PathBuf>{
     let app=std::env::current_exe()?;
-    Ok(app.with_file_name(if cfg!(windows){"aurelix-helper.exe"}else{"aurelix-helper"}))
+    let helper=app.with_file_name(if cfg!(windows){"aurelix-helper.exe"}else{"aurelix-helper"});
+    if !helper.exists(){
+        diag_error!("helper-client","helper binary not found at {}",helper.display());
+        return Err(io::Error::new(io::ErrorKind::NotFound,format!("helper binary not found at {}",helper.display())));
+    }
+    Ok(helper)
 }
-fn manage(install:bool)->io::Result<()>{
+fn manage(install:bool,geodata_dir:Option<PathBuf>)->io::Result<()>{
     let helper=sidecar()?;
     let action=if install{"install"}else{"uninstall"};
+    diag_info!("helper-client","executing elevated helper {} {action}",helper.display());
     #[cfg(target_os="linux")]
-    {let status=std::process::Command::new("/usr/bin/pkexec").arg(helper).arg(action).status()?;if status.success(){Ok(())}else{Err(io::Error::from_raw_os_error(status.code().unwrap_or(1))) }}
+    {
+        let mut cmd=std::process::Command::new("/usr/bin/pkexec");
+        cmd.arg(&helper).arg(action);
+        if install{
+            if let Some(dir)=geodata_dir{cmd.arg(dir);}
+        }
+        let status=cmd.status()?;
+        if status.success(){Ok(())}else{
+            diag_error!("helper-client","pkexec {} {action} exited with {status}",helper.display());
+            Err(io::Error::from_raw_os_error(status.code().unwrap_or(1)))
+        }
+    }
     #[cfg(windows)]
-    {windows::elevate(&helper,action)}
+    {let _=geodata_dir;windows::elevate(&helper,action)}
     #[cfg(not(any(target_os="linux",windows)))]
-    {let _=(helper,action);Err(io::ErrorKind::Unsupported.into())}
+    {let _=(helper,action,geodata_dir);Err(io::ErrorKind::Unsupported.into())}
 }
 #[cfg(test)]
 mod tests{

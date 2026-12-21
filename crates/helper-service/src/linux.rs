@@ -67,7 +67,23 @@ fn stop_installed()->io::Result<()>{
     if Path::new(UNIT).exists(){systemctl(&["stop","aurelix-helper.service"])?;}
     Ok(())
 }
-fn manage(installing:bool)->io::Result<()>{
+fn install_geodata(geodata_dir:Option<&Path>,state:&Path){
+    const MIN_BYTES:u64=64*1024;
+    const MAX_BYTES:u64=64*1024*1024;
+    let Some(dir)=geodata_dir else{return};
+    for name in ["GeoSite.dat","GeoIP.dat"]{
+        let src=dir.join(name);
+        let Ok(meta)=fs::symlink_metadata(&src) else{continue};
+        if !meta.is_file() || meta.len()<MIN_BYTES || meta.len()>MAX_BYTES{continue}
+        if let Ok(mut file)=File::open(&src){
+            let mut data=Vec::with_capacity(meta.len() as usize);
+            if io::Read::read_to_end(&mut file,&mut data).is_ok(){
+                let _=runtime::atomic_file(&state.join(name),&data);
+            }
+        }
+    }
+}
+fn manage(installing:bool,geodata_dir:Option<PathBuf>)->io::Result<()>{
     let uid:u32=std::env::var("PKEXEC_UID").ok().and_then(|s|s.parse().ok()).filter(|u|*u!=0).ok_or(io::ErrorKind::PermissionDenied)?;
     let state=state_dir()?;
     let _lock=lock(&state.join("install.lock"))?;
@@ -80,6 +96,8 @@ fn manage(installing:bool)->io::Result<()>{
         let src=std::env::current_exe()?.with_file_name("mihomo");
         install::install_kernel(&src,&kernel_path()?)?;
         install::install_file(File::open("/proc/self/exe")?,Path::new(DAEMON))?;
+        let fallback_geo=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("resources")));
+        install_geodata(geodata_dir.as_deref().or(fallback_geo.as_deref()),&state);
         runtime::atomic_file(&state.join("owner"),uid.to_string().as_bytes())?;
         runtime::atomic_file(Path::new(UNIT),UNIT_TEXT.as_bytes())?;
         systemctl(&["daemon-reload"])?;
@@ -137,7 +155,9 @@ pub fn main()->io::Result<()>{
     if unsafe{libc::geteuid()}!=0{return Err(io::ErrorKind::PermissionDenied.into())}
     unsafe{libc::umask(0o077)};
     match std::env::args().nth(1).as_deref(){
-        Some("install")=>manage(true),Some("uninstall")=>manage(false),Some("serve")=>tokio::runtime::Runtime::new()?.block_on(serve()),
+        Some("install")=>manage(true,std::env::args().nth(2).map(PathBuf::from)),
+        Some("uninstall")=>manage(false,None),
+        Some("serve")=>tokio::runtime::Runtime::new()?.block_on(serve()),
         _=>Err(io::ErrorKind::InvalidInput.into())
     }
 }

@@ -141,9 +141,12 @@ impl Account {
 impl Plan {
     pub fn is_active(&self, now: DateTime<Utc>) -> bool {
         let state_active = match self.service_state {
-            Some(ServiceState::Active) => true,
-            None => matches!(self.status, Status::Applied | Status::Partial),
-            _ => false,
+            Some(ServiceState::Active | ServiceState::Limited | ServiceState::Preparing) => true,
+            Some(_) => false,
+            None => matches!(
+                self.status,
+                Status::Applied | Status::Partial | Status::Pending
+            ),
         };
         state_active && self.expires_at.is_none_or(|at| at > now)
     }
@@ -285,5 +288,111 @@ mod tests {
 
         account.memberships = vec![expired];
         assert!(account.active_plan(Some(expired_id), now).is_none());
+    }
+
+    #[test]
+    fn service_state_and_status_fallback_match_control_semantics() {
+        let now = Utc::now();
+        let make_account = |service_state: Option<ServiceState>,
+                            status: Status,
+                            expires_at: Option<DateTime<Utc>>| {
+            let id = Uuid::from_u128(100);
+            let p = Plan {
+                membership_id: id,
+                plan_name: "Pro".into(),
+                expires_at,
+                status,
+                service_state,
+                monthly_traffic_bytes: Some("1000".into()),
+                used_traffic_bytes: Some("100".into()),
+                bound_device_count: Some(1),
+            };
+            (
+                id,
+                Account {
+                    user: User {
+                        status: UserStatus::Active,
+                    },
+                    memberships: vec![p],
+                    traffic: None,
+                },
+            )
+        };
+
+        // serviceState present: active / limited / preparing stay eligible during Control reconcile
+        for state in [
+            ServiceState::Active,
+            ServiceState::Limited,
+            ServiceState::Preparing,
+        ] {
+            let (id, account) = make_account(
+                Some(state),
+                Status::Pending,
+                Some(now + chrono::Duration::days(1)),
+            );
+            assert!(account.memberships[0].is_active(now));
+            assert!(account.eligible(id, now, true).is_ok());
+            assert!(account.eligible(id, now, false).is_ok());
+        }
+
+        // serviceState present: blocked/terminal states are ineligible and trigger disconnect
+        for state in [
+            ServiceState::Pausing,
+            ServiceState::Paused,
+            ServiceState::Expired,
+            ServiceState::Cancelled,
+            ServiceState::Unknown,
+        ] {
+            let (id, account) = make_account(
+                Some(state),
+                Status::Applied,
+                Some(now + chrono::Duration::days(1)),
+            );
+            assert!(!account.memberships[0].is_active(now));
+            assert!(matches!(
+                account.eligible(id, now, true),
+                Err(AppNotice::AutoDisconnectedPlanExpired)
+            ));
+            assert!(matches!(
+                account.eligible(id, now, false),
+                Err(AppNotice::NoActivePlan)
+            ));
+        }
+
+        // expiresAt <= now always disconnects even if serviceState is preparing/active
+        let (id, expired_preparing) = make_account(
+            Some(ServiceState::Preparing),
+            Status::Pending,
+            Some(now),
+        );
+        assert!(!expired_preparing.memberships[0].is_active(now));
+        assert!(matches!(
+            expired_preparing.eligible(id, now, true),
+            Err(AppNotice::AutoDisconnectedPlanExpired)
+        ));
+
+        // serviceState absent: fallback to status
+        for status in [Status::Applied, Status::Partial, Status::Pending] {
+            let (id, account) =
+                make_account(None, status, Some(now + chrono::Duration::days(1)));
+            assert!(account.memberships[0].is_active(now));
+            assert!(account.eligible(id, now, true).is_ok());
+        }
+        for status in [
+            Status::Expired,
+            Status::PlanClosed,
+            Status::UserDisabled,
+            Status::QuotaExhausted,
+            Status::Cancelled,
+            Status::Unknown,
+        ] {
+            let (id, account) =
+                make_account(None, status, Some(now + chrono::Duration::days(1)));
+            assert!(!account.memberships[0].is_active(now));
+            assert!(matches!(
+                account.eligible(id, now, true),
+                Err(AppNotice::AutoDisconnectedPlanExpired)
+            ));
+        }
     }
 }
