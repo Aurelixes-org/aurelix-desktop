@@ -34,9 +34,13 @@ impl MihomoConfigBuilder<'_> {
             "external-controller-tls",
             "external-controller-unix",
             "external-controller-pipe",
+            "secret",
+            "port",
+            "socks-port",
         ] {
             map.remove(key);
         }
+        map.insert("external-controller".into(), "".into());
         let (key, address) = match self.controller {
             #[cfg(any(target_os = "linux", all(unix, test)))]
             LocalController::Unix(socket) => (
@@ -120,9 +124,14 @@ mod tests {
             controller: LocalController::Pipe(r"\\.\pipe\test"),
             tun: true,
         };
-        let yaml = builder.build("external-controller: 0.0.0.0:9090").unwrap();
+        let yaml = builder
+            .build("external-controller: 0.0.0.0:9090\nsecret: topsecret\nport: 7891\nsocks-port: 7892")
+            .unwrap();
         let config: Value = serde_yaml::from_str(&yaml).unwrap();
-        assert!(config.get("external-controller").is_none());
+        assert_eq!(config["external-controller"], "");
+        assert!(config.get("secret").is_none());
+        assert!(config.get("port").is_none());
+        assert!(config.get("socks-port").is_none());
         assert_eq!(config["tun"]["dns-hijack"][1], "tcp://any:53");
         assert_eq!(config["dns"]["enable"].as_bool(), Some(true));
     }

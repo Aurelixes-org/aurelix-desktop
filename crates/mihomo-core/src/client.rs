@@ -80,7 +80,7 @@ impl MihomoClient {
         self.wait_ready().await
     }
     pub async fn wait_ready(&self) -> Result<(), AppNotice> {
-        let deadline = Instant::now() + Duration::from_secs(4);
+        let deadline = Instant::now() + Duration::from_secs(12);
         tokio::time::timeout_at(deadline, async {
             loop {
                 if self
