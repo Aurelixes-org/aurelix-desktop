@@ -74,8 +74,19 @@ body,
   height: 26px;
   border-radius: 7px;
   background: #141415;
+  color: #c2ef74;
   border: 1px solid rgba(255, 255, 255, 0.14);
   display: grid;
+  place-items: center;
+}
+.brand-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: #141415;
+  color: #c2ef74;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: inline-grid;
   place-items: center;
 }
 

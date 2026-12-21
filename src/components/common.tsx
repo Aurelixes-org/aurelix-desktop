@@ -4,6 +4,10 @@ import {catalog,notice,type Label} from "../i18n/catalog";
 import {bytes,useCopy} from "../i18n/format";
 import {preferences,report,useApp,useTraffic,type Mode,type DesktopState} from "../stores/desktop";
 
+export function BrandMark({size=18,badge=false}:{size?:number;badge?:boolean}){
+ const svg=<svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true"><g fill="currentColor"><path d="M8 54 27 10h8l10 22-11 6-3-8-10 24Z"/><path d="m36 43 12-7 8 18H43Z"/></g></svg>;
+ return badge?<span className="brand-badge">{svg}</span>:svg;
+}
 export function useAction(){const [busy,setBusy]=useState(false),guard=useRef(false);return {busy,run:async(work:()=>Promise<unknown>)=>{if(guard.current)return;guard.current=true;setBusy(true);try{await work()}catch(e){report(e)}finally{guard.current=false;setBusy(false)}}}}
 export function Page({title,bar,children,className=""}:{title:Label;bar?:ReactNode;children:ReactNode;className?:string}){
  const {t}=useCopy();return <section className={"page "+className}><header className="page-head"><h1>{t[title]}</h1>{bar}</header><div className="scroll"><div className="content">{children}</div></div></section>

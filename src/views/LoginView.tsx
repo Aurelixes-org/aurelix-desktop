@@ -1,4 +1,4 @@
-import {Spinner, Upgrade} from "../components/common";
+import {BrandMark,Spinner, Upgrade} from "../components/common";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { catalog } from "../i18n/catalog";
@@ -74,7 +74,7 @@ export function LoginView({
         {t.languageToggleShort}
       </button>
       <section className="card">
-        <img src="/mark.svg" alt="" width="44" />
+        <BrandMark size={28} badge />
         <h1>{t.loginWelcomeTitle}</h1>
         <p>{t.loginSubtitle}</p><Upgrade/>
         <form

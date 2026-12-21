@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {Gauge,Workflow,ArrowLeftRight,ScrollText,Settings} from "lucide-react";
 import {useCopy} from "../i18n/format";
-import {Rates,statusLabel} from "../components/common";
+import {BrandMark,Rates,statusLabel} from "../components/common";
 import {loadProxies,report,useApp} from "../stores/desktop";
 import {OverviewView} from "./OverviewView";
 import {ProxiesView} from "./ProxiesView";
@@ -16,6 +16,6 @@ export function MainLayout(){
  const {t}=useCopy(),[index,setIndex]=useState(0);
  useEffect(()=>{void loadProxies().catch(report)},[]);
  const View=pages[index][2];
- return <main className="shell"><aside className="sidebar"><div className="brand"><span><img src="/mark.svg" width="21" height="21" alt=""/></span>{t.brandName}</div>
+ return <main className="shell"><aside className="sidebar"><div className="brand"><span><BrandMark size={16}/></span>{t.brandName}</div>
  <nav>{pages.map(([key,Icon],i)=><button key={key} aria-current={i===index?"page":undefined} onClick={()=>setIndex(i)}><Icon size={17}/>{t[key]}</button>)}</nav><Footer/></aside><View/></main>
 }

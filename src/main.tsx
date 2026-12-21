@@ -7,13 +7,13 @@ import {useLocale,usePreferences} from "./stores/preferences";
 import {command,refresh,report,startDesktopListeners,useAccount,useApp} from "./stores/desktop";
 import {LoginView} from "./views/LoginView";
 import {MainLayout} from "./views/MainLayout";
-import {Banner,Spinner} from "./components/common";
+import {Banner,BrandMark,Spinner} from "./components/common";
 import "./styles/vantage-tokens.css";
 import "./styles/app.css";
 import "./styles/desktop.css";
 function RestoreSplash(){
  const locale=useLocale(),t=catalog[locale];
- return <main className="restore-splash"><img src="/mark.svg" alt="" width="44"/><div className="restore-status"><Spinner/><span>{t.restoringSession}</span></div></main>
+ return <main className="restore-splash"><BrandMark size={28} badge/><div className="restore-status"><Spinner/><span>{t.restoringSession}</span></div></main>
 }
 function App(){
  const locale=useLocale(),theme=usePreferences(s=>s.theme),hwid=useApp(s=>s.device?.hwid??""),authenticated=useAccount(s=>s.authenticated),isRestoringSession=useAccount(s=>s.isRestoringSession);
