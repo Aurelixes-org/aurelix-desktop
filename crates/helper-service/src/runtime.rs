@@ -70,7 +70,7 @@ impl Runtime{
         self.process.start_privileged(&self.exe,&self.home,&config).map_err(io_notice)?;
         self.owner=Some(peer);
         let initialize=async{
-            self.client.wait_ready().await?;
+            self.client.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
             platform::takeover_dns(&self.home).map_err(|_|AppNotice::SystemProxyFailed{detail:String::new()})?;
             Ok::<_,AppNotice>(())
         }.await;

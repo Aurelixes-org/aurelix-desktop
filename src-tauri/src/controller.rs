@@ -193,11 +193,12 @@ impl Runtime {
             self.kernel=Some(Kernel::Helper);
         }else{
             diag_info!("kernel","starting user kernel port={}",prefs.port);
+            platform::ensure_geodata(app,&self.dir);
             let endpoint=platform::write_config(profile,prefs,&self.dir)?;
             let sidecar=platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?;
             self.process.start(&sidecar,&self.dir,&self.dir.join("runtime.yaml")).map_err(|e|{diag_error!("kernel","process.start failed: {e}");AppNotice::KernelUnavailable})?;
             self.kernel=Some(Kernel::User(endpoint.clone()));
-            MihomoClient{endpoint}.wait_ready().await?;
+            MihomoClient{endpoint}.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
         }
         self.apply_selections(profile,prefs).await?;
         if prefs.preferred_system_proxy{

@@ -1,8 +1,61 @@
-use aurelix_shared::{diag_error,diag_info,AppNotice,ProxyMode};
+use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice,ProxyMode};
 use mihomo_core::{MihomoConfigBuilder,LocalController};
-use std::{io::{self,Write},path::{Path,PathBuf}};
+use std::{fs,io::{self,Write},path::{Path,PathBuf}};
+use tauri::{AppHandle,Manager};
 use tempfile::NamedTempFile;
 use crate::state::Preferences;
+
+const GEODATA_FILES: &[&str] = &["GeoSite.dat", "GeoIP.dat"];
+const MIN_GEODATA_BYTES: u64 = 64 * 1024;
+
+pub fn ensure_geodata(app: &AppHandle, target_dir: &Path) {
+    let resource_dir = app.path().resource_dir().ok();
+    let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+    for name in GEODATA_FILES {
+        let dest = target_dir.join(name);
+        let valid = fs::metadata(&dest)
+            .map(|m| m.is_file() && m.len() >= MIN_GEODATA_BYTES)
+            .unwrap_or(false);
+        if valid {
+            continue;
+        }
+        let candidates = [
+            resource_dir.as_ref().map(|d| d.join("resources").join(name)),
+            resource_dir.as_ref().map(|d| d.join(name)),
+            Some(dev_dir.join(name)),
+        ];
+        let Some(src) = candidates
+            .into_iter()
+            .flatten()
+            .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() >= MIN_GEODATA_BYTES))
+        else {
+            diag_warn!("geodata", "bundled {name} not found; kernel will download it if needed");
+            continue;
+        };
+        let copy = || -> io::Result<u64> {
+            let mut src_file = fs::File::open(&src)?;
+            let mut tmp = NamedTempFile::new_in(target_dir)?;
+            let n = io::copy(&mut src_file, &mut tmp)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(&dest).map_err(|e| e.error)?;
+            Ok(n)
+        };
+        match copy() {
+            Ok(bytes) => diag_info!(
+                "geodata",
+                "installed bundled {name} ({bytes} bytes) from {} to {}",
+                src.display(),
+                dest.display()
+            ),
+            Err(err) => diag_error!(
+                "geodata",
+                "failed to copy bundled {name} from {} to {}: {err}",
+                src.display(),
+                dest.display()
+            ),
+        }
+    }
+}
 
 pub fn sidecar()->io::Result<PathBuf>{
     let exe=std::env::current_exe()?;

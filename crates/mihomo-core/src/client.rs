@@ -35,20 +35,37 @@ impl MihomoClient {
         path: &str,
         body: Bytes,
     ) -> Result<Bytes, AppNotice> {
+        self.request_with_logging(method, path, body, true).await
+    }
+
+    async fn request_with_logging(
+        &self,
+        method: Method,
+        path: &str,
+        body: Bytes,
+        log_errors: bool,
+    ) -> Result<Bytes, AppNotice> {
         let method_str = method.clone();
         timeout(Duration::from_secs(5), async {
             let stream = self.open().await.map_err(|e| {
-                diag_error!(
-                    "mihomo-ipc",
-                    "{method_str} {path} open {} failed: {e}",
-                    self.endpoint.display()
-                );
+                if log_errors {
+                    diag_error!(
+                        "mihomo-ipc",
+                        "{method_str} {path} open {} failed: {e}",
+                        self.endpoint.display()
+                    );
+                }
                 AppNotice::KernelUnavailable
             })?;
             let (mut sender, conn) = http1::handshake(TokioIo::new(stream))
                 .await
                 .map_err(|e| {
-                    diag_error!("mihomo-ipc", "{method_str} {path} http1 handshake failed: {e}");
+                    if log_errors {
+                        diag_error!(
+                            "mihomo-ipc",
+                            "{method_str} {path} http1 handshake failed: {e}"
+                        );
+                    }
                     AppNotice::KernelNotReady
                 })?;
             tokio::spawn(async move {
@@ -63,16 +80,26 @@ impl MihomoClient {
                 .header("Content-Type", "application/json")
                 .body(Full::new(body))
                 .map_err(|e| {
-                    diag_error!("mihomo-ipc", "{method_str} {path} build request failed: {e}");
+                    if log_errors {
+                        diag_error!("mihomo-ipc", "{method_str} {path} build request failed: {e}");
+                    }
                     AppNotice::KernelNotReady
                 })?;
             let response = sender.send_request(request).await.map_err(|e| {
-                diag_error!("mihomo-ipc", "{method_str} {path} send failed: {e}");
+                if log_errors {
+                    diag_error!("mihomo-ipc", "{method_str} {path} send failed: {e}");
+                }
                 AppNotice::KernelNotReady
             })?;
             if !response.status().is_success() {
                 let status = response.status();
-                diag_error!("mihomo-ipc", "{method_str} {path} -> HTTP {}", status.as_u16());
+                if log_errors {
+                    diag_error!(
+                        "mihomo-ipc",
+                        "{method_str} {path} -> HTTP {}",
+                        status.as_u16()
+                    );
+                }
                 return Err(if status == StatusCode::BAD_REQUEST {
                     AppNotice::InvalidConfigYAML
                 } else {
@@ -84,13 +111,17 @@ impl MihomoClient {
                 .await
                 .map(|body| body.to_bytes())
                 .map_err(|e| {
-                    diag_error!("mihomo-ipc", "{method_str} {path} read body failed: {e}");
+                    if log_errors {
+                        diag_error!("mihomo-ipc", "{method_str} {path} read body failed: {e}");
+                    }
                     AppNotice::KernelNotReady
                 })
         })
         .await
         .map_err(|_| {
-            diag_error!("mihomo-ipc", "{method_str} {path} timed out after 5s");
+            if log_errors {
+                diag_error!("mihomo-ipc", "{method_str} {path} timed out after 5s");
+            }
             AppNotice::KernelNotReady
         })?
     }
@@ -101,24 +132,38 @@ impl MihomoClient {
         self.wait_ready().await
     }
     pub async fn wait_ready(&self) -> Result<(), AppNotice> {
+        self.wait_ready_with_check(|| None).await
+    }
+    pub async fn wait_ready_with_check<F>(&self, mut exited: F) -> Result<(), AppNotice>
+    where
+        F: FnMut() -> Option<String>,
+    {
         let deadline = Instant::now() + Duration::from_secs(12);
-        tokio::time::timeout_at(deadline, async {
-            loop {
-                if self
-                    .request(Method::GET, "/version", Bytes::new())
-                    .await
-                    .is_ok()
-                {
-                    return;
-                }
-                sleep(Duration::from_millis(120)).await;
+        loop {
+            if let Some(status) = exited() {
+                diag_error!(
+                    "mihomo-ipc",
+                    "kernel process exited before controller became ready: {status}"
+                );
+                return Err(AppNotice::KernelUnavailable);
             }
-        })
-        .await
-        .map_err(|_| {
-            diag_error!("mihomo-ipc", "wait_ready timed out after 12s");
-            AppNotice::KernelNotReady
-        })
+            let last_err = match self
+                .request_with_logging(Method::GET, "/version", Bytes::new(), false)
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(err) => err,
+            };
+            if Instant::now() >= deadline {
+                diag_error!(
+                    "mihomo-ipc",
+                    "wait_ready timed out after 12s on {} (last_err={last_err:?})",
+                    self.endpoint.display()
+                );
+                return Err(AppNotice::KernelNotReady);
+            }
+            sleep(Duration::from_millis(120)).await;
+        }
     }
     pub async fn subscribe(&self, feed: Feed) -> Result<WebSocketStream<Stream>, AppNotice> {
         let url = match feed {

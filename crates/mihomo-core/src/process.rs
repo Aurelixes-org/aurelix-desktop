@@ -90,10 +90,12 @@ impl MihomoProcessManager {
                 .creation_flags(0x08000000)
                 .env("LISTEN_NAMEDPIPE_SDDL", acl);
         }
-        let stderr_cfg = if aurelix_shared::diag::is_enabled() {
-            Stdio::inherit()
-        } else {
-            Stdio::null()
+        let diag_stdio = || {
+            if aurelix_shared::diag::is_enabled() {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            }
         };
         diag_info!(
             "process",
@@ -107,8 +109,8 @@ impl MihomoProcessManager {
             .arg("-f")
             .arg(&config)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr_cfg)
+            .stdout(diag_stdio())
+            .stderr(diag_stdio())
             .spawn()
             .map_err(|e| {
                 diag_error!("process", "failed to spawn kernel {}: {e}", exe.display());
@@ -134,6 +136,10 @@ impl MihomoProcessManager {
         self.child = Some(child);
         Ok(())
     }
+    pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+        self.child.as_mut()?.try_wait().ok().flatten()
+    }
+
     pub fn recover(&self, exe: &Path, config: &Path) -> io::Result<()> {
         let data = match fs::read(&self.record) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
