@@ -25,8 +25,9 @@ XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-echo "[reset:linux] Stopping running Aurelix / user Mihomo processes..."
+echo "[reset:linux] Stopping running Aurelix / core processes..."
 pkill -x aurelix-desktop 2>/dev/null || true
+pkill -x aurelix-core 2>/dev/null || true
 pkill -f "$XDG_DATA_HOME/$APP_ID/runtime.yaml" 2>/dev/null || true
 
 if [[ "$KEEP_HELPER" -eq 0 ]]; then

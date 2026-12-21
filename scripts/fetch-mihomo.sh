@@ -10,7 +10,11 @@ release=https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35
 while read -r platform triple format checksum; do
   asset="mihomo-${platform}-v1.19.35"
   curl --fail --location --retry 3 "$release/$asset.$format" -o "$tmp/archive"
-  (cd "$tmp" && echo "$checksum  archive" | shasum -a 256 -c -)
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$tmp" && echo "$checksum  archive" | sha256sum -c -)
+  else
+    (cd "$tmp" && echo "$checksum  archive" | shasum -a 256 -c -)
+  fi
   if [[ $format == gz ]]; then
     gzip -dc "$tmp/archive" > "$tmp/binary"
   else
@@ -20,7 +24,7 @@ while read -r platform triple format checksum; do
   fi
   test -s "$tmp/binary"
   chmod 755 "$tmp/binary"
-  mv "$tmp/binary" "$dest/mihomo-$triple"
+  mv "$tmp/binary" "$dest/aurelix-core-$triple"
 done <<'ASSETS'
 linux-amd64-compatible x86_64-unknown-linux-gnu gz 798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f
 linux-arm64 aarch64-unknown-linux-gnu gz c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94

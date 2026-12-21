@@ -75,7 +75,7 @@ pub fn ensure_geodata(app: &AppHandle, target_dir: &Path) {
 
 pub fn sidecar()->io::Result<PathBuf>{
     let exe=std::env::current_exe()?;
-    let sibling=exe.with_file_name(if cfg!(windows){"mihomo.exe"}else{"mihomo"});
+    let sibling=exe.with_file_name(if cfg!(windows){"aurelix-core.exe"}else{"aurelix-core"});
     sibling.canonicalize().map_err(|e|{
         diag_error!("platform","sidecar binary not found at {}: {e}",sibling.display());
         e

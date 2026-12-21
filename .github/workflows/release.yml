@@ -1,0 +1,238 @@
+name: Release Desktop (Linux & Windows)
+
+on:
+  push:
+    branches:
+      - release
+    paths:
+      - "package.json"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override without leading v (defaults to package.json version)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-22.04
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check whether package.json version changed
+        id: check
+        shell: bash
+        run: |
+          CURR_VERSION=$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).version')
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TARGET_VERSION="${{ inputs.version }}"
+            if [[ -z "$TARGET_VERSION" ]]; then
+              TARGET_VERSION="$CURR_VERSION"
+            fi
+            echo "Manual dispatch triggered for version $TARGET_VERSION"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$TARGET_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BEFORE="${{ github.event.before }}"
+          if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]]; then
+            echo "Initial push to release branch; triggering release for version $CURR_VERSION"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREV_JSON=$(git show "${BEFORE}:package.json" 2>/dev/null || true)
+          if [[ -z "$PREV_JSON" ]]; then
+            echo "Previous package.json unavailable; triggering release for version $CURR_VERSION"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREV_VERSION=$(printf '%s' "$PREV_JSON" | node -e 'const d = require("fs").readFileSync(0, "utf8"); console.log(JSON.parse(d).version || "");')
+          echo "Previous package.json version: $PREV_VERSION"
+          echo "Current package.json version:  $CURR_VERSION"
+
+          if [[ "$CURR_VERSION" != "$PREV_VERSION" ]]; then
+            echo "Version changed ($PREV_VERSION -> $CURR_VERSION); proceeding with release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "package.json version unchanged ($CURR_VERSION); skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "version=$CURR_VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node scripts/publish-release-r2.mjs --self-test
+      - run: cargo test --workspace
+
+  build:
+    needs: [check-version, verify]
+    if: needs.check-version.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - name: windows-aarch64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            bundles: nsis,msi
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Sync version into manifests
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            for (const file of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const json = JSON.parse(fs.readFileSync(file, "utf8"));
+              json.version = v;
+              fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+            }
+            const cargo = fs.readFileSync("Cargo.toml", "utf8")
+              .replace(/^(version\s*=\s*")[^"]+(")/m, `$1${v}$2`);
+            fs.writeFileSync("Cargo.toml", cargo);
+          ' "${{ needs.check-version.outputs.version }}"
+
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config \
+            patchelf \
+            rpm \
+            squashfs-tools
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Fetch Mihomo v1.19.35 sidecar binaries
+        shell: bash
+        run: bash scripts/fetch-mihomo.sh
+
+      - name: Build Tauri bundles
+        shell: bash
+        env:
+          TAURI_ENV_TARGET_TRIPLE: ${{ matrix.target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+
+      - name: Collect release artifacts
+        shell: bash
+        run: |
+          mkdir -p out-artifacts
+          BUNDLE_DIR="target/${{ matrix.target }}/release/bundle"
+          find "$BUNDLE_DIR" -maxdepth 3 -type f \( \
+            -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.AppImage.sig" \
+            -o -name "*-setup.exe" -o -name "*-setup.exe.sig" \
+            -o -name "*.msi" -o -name "*.msi.sig" \
+          \) -exec cp {} out-artifacts/ \;
+          ls -lh out-artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: out-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    needs: [check-version, build]
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List collected artifacts
+        run: ls -lh release-artifacts/
+
+      - name: Publish installers, latest.json, and prune old versions on Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL || 'https://releases.aurelixes.com' }}
+          R2_PREFIX: desktop
+        run: |
+          node scripts/publish-release-r2.mjs \
+            --version "v${{ needs.check-version.outputs.version }}" \
+            --artifacts-dir ./release-artifacts \
+            --keep 10
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Aurelix Desktop v${{ needs.check-version.outputs.version }}
+          generate_release_notes: true
+          files: release-artifacts/*

@@ -12,8 +12,8 @@ function Test-IsAdmin {
   return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-Write-Host "[reset:win] Stopping running Aurelix / Mihomo processes..."
-Get-Process -Name "aurelix-desktop", "mihomo" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Write-Host "[reset:win] Stopping running Aurelix / core processes..."
+Get-Process -Name "aurelix-desktop", "aurelix-core", "mihomo" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 if (-not $KeepHelper) {
   $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue

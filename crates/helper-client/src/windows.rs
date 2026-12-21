@@ -54,8 +54,13 @@ fn current_sid()->io::Result<String>{
         LocalFree(sid.cast());Ok(text)
     }
 }
-pub(crate) fn elevate(helper:&std::path::Path,action:&str)->io::Result<()>{
-    let binary=wide(helper);let args=wide(format!("{action} {}",current_sid()?));let verb=wide("runas");
+pub(crate) fn elevate(helper:&std::path::Path,action:&str,geodata_dir:Option<&std::path::Path>)->io::Result<()>{
+    let binary=wide(helper);
+    let params=match geodata_dir{
+        Some(dir) if action=="install"=>format!("{action} {} \"{}\"",current_sid()?,dir.display()),
+        _=>format!("{action} {}",current_sid()?),
+    };
+    let args=wide(params);let verb=wide("runas");
     unsafe{
         let mut execute:SHELLEXECUTEINFOW=zeroed();execute.cbSize=size_of::<SHELLEXECUTEINFOW>() as _;execute.fMask=SEE_MASK_NOCLOSEPROCESS;
         execute.lpFile=binary.as_ptr();execute.lpParameters=args.as_ptr();execute.lpVerb=verb.as_ptr();execute.nShow=SW_HIDE;

@@ -153,7 +153,7 @@ fn manage(install:bool,geodata_dir:Option<PathBuf>)->io::Result<()>{
         }
     }
     #[cfg(windows)]
-    {let _=geodata_dir;windows::elevate(&helper,action)}
+    {windows::elevate(&helper,action,geodata_dir.as_deref())}
     #[cfg(not(any(target_os="linux",windows)))]
     {let _=(helper,action,geodata_dir);Err(io::ErrorKind::Unsupported.into())}
 }

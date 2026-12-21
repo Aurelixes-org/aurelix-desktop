@@ -45,7 +45,7 @@ fn secure_directory(path:&Path,mode:u32,private:bool)->io::Result<()>{
     Ok(())
 }
 pub fn state_dir()->io::Result<PathBuf>{let dir=Path::new(STATE);secure_directory(dir,0o700,true)?;Ok(dir.to_owned())}
-pub fn kernel_path()->io::Result<PathBuf>{Ok(Path::new(LIB).join("mihomo"))}
+pub fn kernel_path()->io::Result<PathBuf>{Ok(Path::new(LIB).join("aurelix-core"))}
 pub fn controller()->io::Result<PathBuf>{Ok(mihomo_core::unix_controller::UnixController::helper()?.path().to_owned())}
 pub fn takeover_dns(home:&Path)->io::Result<()>{system_proxy_core::dns::linux::takeover(home,TUN_DEVICE)}
 pub fn restore_dns(home:&Path)->io::Result<()>{system_proxy_core::dns::linux::restore(home)}
@@ -93,8 +93,9 @@ fn manage(installing:bool,geodata_dir:Option<PathBuf>)->io::Result<()>{
     if installing{
         secure_directory(Path::new(LIB),0o755,false)?;
         secure_directory(Path::new("/usr/local/bin"),0o755,false)?;
-        let src=std::env::current_exe()?.with_file_name("mihomo");
+        let src=std::env::current_exe()?.with_file_name("aurelix-core");
         install::install_kernel(&src,&kernel_path()?)?;
+        let _=install::remove(&Path::new(LIB).join("mihomo"));
         install::install_file(File::open("/proc/self/exe")?,Path::new(DAEMON))?;
         let fallback_geo=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("resources")));
         install_geodata(geodata_dir.as_deref().or(fallback_geo.as_deref()),&state);
@@ -106,6 +107,7 @@ fn manage(installing:bool,geodata_dir:Option<PathBuf>)->io::Result<()>{
         if Path::new(UNIT).exists(){systemctl(&["disable","aurelix-helper.service"])?;}
         install::remove(Path::new(UNIT))?;systemctl(&["daemon-reload"])?;
         install::remove(Path::new(DAEMON))?;install::remove(&kernel_path()?)?;
+        let _=install::remove(&Path::new(LIB).join("mihomo"));
         install::remove(&state.join("owner"))?;
         install::remove(&state.join("active.yaml"))?;Ok(())
     }
