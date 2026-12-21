@@ -17,10 +17,23 @@ while read -r platform triple format checksum; do
   fi
   if [[ $format == gz ]]; then
     gzip -dc "$tmp/archive" > "$tmp/binary"
-  else
+  elif command -v unzip >/dev/null 2>&1; then
     member=$(unzip -Z1 "$tmp/archive" | awk 'tolower($0) ~ /[.]exe$/ {print}')
     [[ -n "$member" && "$member" != *$'\n'* ]]
     unzip -p "$tmp/archive" "$member" > "$tmp/binary"
+  else
+    python - "$tmp/archive" "$tmp/binary" <<'PY'
+import shutil
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    members = [item for item in archive.infolist() if item.filename.lower().endswith(".exe")]
+    if len(members) != 1:
+        raise SystemExit("Expected one executable in the Mihomo archive")
+    with archive.open(members[0]) as source, open(sys.argv[2], "wb") as dest:
+        shutil.copyfileobj(source, dest)
+PY
   fi
   test -s "$tmp/binary"
   chmod 755 "$tmp/binary"
