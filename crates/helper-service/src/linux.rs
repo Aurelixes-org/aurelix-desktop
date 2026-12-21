@@ -4,7 +4,7 @@ use helper_client::SOCKET;
 use std::{
     fs::{self,File,DirBuilder,OpenOptions},io,os::unix::{
         ffi::OsStrExt,fs::{DirBuilderExt,MetadataExt,FileTypeExt,OpenOptionsExt},io::AsRawFd
-    },path::{Path,PathBuf},process::Command,sync::Arc,time::Duration
+    },path::{Path,PathBuf},process::Command,sync::Arc
 };
 use tokio::{net::UnixListener,sync::{Mutex,Semaphore}};
 
@@ -50,13 +50,10 @@ pub fn controller()->io::Result<PathBuf>{Ok(mihomo_core::unix_controller::UnixCo
 pub fn takeover_dns(home:&Path)->io::Result<()>{system_proxy_core::dns::linux::takeover(home,TUN_DEVICE)}
 pub fn restore_dns(home:&Path)->io::Result<()>{system_proxy_core::dns::linux::restore(home)}
 pub struct Peer {pid:u32,start:u64}
-fn start_time(pid:u32)->io::Result<u64>{
-    let text=fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    text.rsplit_once(") ").and_then(|(_,fields)|fields.split_ascii_whitespace().nth(19)).and_then(|s|s.parse().ok()).ok_or(io::ErrorKind::InvalidData.into())
-}
 impl Peer{
+    pub fn pid(&self) -> u32 { self.pid }
     pub fn alive(&self)->Result<bool,AppNotice>{
-        match start_time(self.pid){Ok(start)=>Ok(start==self.start),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),Err(_)=>Err(AppNotice::KernelUnavailable)}
+        match mihomo_core::process_exit::identity(self.pid){Ok((start,alive))=>Ok(alive && start==self.start),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),Err(e)=>{aurelix_shared::diag_error!("helper", "read process identity failed: {e}");Err(AppNotice::KernelUnavailable)}}
     }
 }
 fn systemctl(args:&[&str])->io::Result<()>{
@@ -134,18 +131,17 @@ async fn serve()->io::Result<()>{
     let mut interrupt=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let runtime=Arc::new(Mutex::new(Runtime::new()?));
     let slots=Arc::new(Semaphore::new(32));
-    let socket=bind(owner)?;let mut interval=tokio::time::interval(Duration::from_secs(1));
+    let socket=bind(owner)?;
     let result=loop{
         tokio::select!{
             _=term.recv()=>break Ok(()),
             _=interrupt.recv()=>break Ok(()),
-            _=interval.tick()=>{if let Err(notice)=runtime.lock().await.reap(){eprintln!("reap: {notice:?}")}},
             accepted=socket.accept()=>{
                 let (stream,_)=match accepted{Ok(pair)=>pair,Err(e)=>break Err(e)};
                 let Ok(cred)=stream.peer_cred() else{continue};
                 if cred.uid()!=owner{continue}
                 let Some(pid)=cred.pid().and_then(|p|u32::try_from(p).ok()) else{continue};
-                let Ok(start)=start_time(pid) else{continue};
+                let Ok((start,true))=mihomo_core::process_exit::identity(pid) else{continue};
                 runtime::serve_connection(Box::pin(stream),Peer{pid,start},runtime.clone(),slots.clone());
             }
         }

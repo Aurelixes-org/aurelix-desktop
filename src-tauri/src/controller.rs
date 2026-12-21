@@ -13,7 +13,7 @@ use aurelix_service::{
 use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice,ProxyMode};
 use chrono::Utc;
 use helper_client::{PrivilegedHelperClient as Helper,Request};
-use mihomo_core::{client::MihomoClient,process::MihomoProcessManager,MihomoYAMLProxyParser};
+use mihomo_core::{client::MihomoClient,process::{self,MihomoProcessManager},MihomoYAMLProxyParser};
 use serde_json::Value;
 use std::{fs,io,path::PathBuf,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
 use tauri::{AppHandle,Emitter,Manager};
@@ -29,7 +29,8 @@ pub struct AppController {
 pub struct Runtime {
     pub state:DesktopState,
     pub dir:PathBuf,
-    process:MihomoProcessManager,
+    pub(crate) process:MihomoProcessManager,
+    pub(crate) watchdog:aurelix_watchdog::Watchdog,
     pub kernel:Option<Kernel>,
     watch_connections:bool,
     streams:Vec<JoinHandle<()>>,
@@ -61,8 +62,8 @@ impl AppController {
         let prefs=Preferences::load(&dir)?;
         aurelix_shared::diag::set_enabled(prefs.debug_log);
         diag_info!("app","opened controller data_dir={} debug_log={}",dir.display(),prefs.debug_log);
-        let process=MihomoProcessManager::new(dir.join("kernel.pid.json"));
-        Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,proxy_groups:Vec::new(),selection_revision:0}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
+        let process=MihomoProcessManager::new(dir.join(process::CORE_PID_FILE));
+        Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,watchdog:Default::default(),kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,proxy_groups:Vec::new(),selection_revision:0}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
     }
     pub fn available(&self)->Result<(),AppNotice>{
         if self.exiting.load(Ordering::Acquire){Err(AppNotice::KernelNotReady)}else{Ok(())}
@@ -74,11 +75,15 @@ impl Runtime {
         crate::tray::refresh(app,self);
     }
     pub async fn recover(&mut self,app:&AppHandle)->Result<(),AppNotice>{
+        let _lock=aurelix_watchdog::recovery_lock(&self.dir).map_err(|error| {
+            diag_error!("recover", "wait for previous watchdog failed: {error}");
+            AppNotice::KernelUnavailable
+        })?;
         let had_snapshot=self.dir.join("proxy_snapshot.json").exists();
         let restore=platform::restore_proxy(&self.dir);
         self.state.recovered_proxy=had_snapshot && restore.is_ok();
-        let process=if self.dir.join("kernel.pid.json").exists(){
-            (||->io::Result<()>{self.process.recover(&platform::sidecar()?,&self.dir.join("runtime.yaml").canonicalize()?)})()
+        let process=if [process::CORE_PID_FILE,process::LEGACY_PID_FILE].iter().any(|file|self.dir.join(file).exists()){
+            (||->io::Result<()>{process::recover_records(&self.dir,&platform::sidecar()?,&self.dir.join("runtime.yaml"))})()
                 .map_err(|e|{diag_error!("recover","orphan kernel recovery failed: {e}");AppNotice::KernelUnavailable})
         }else{Ok(())};
         let mut helper_result=Ok(());
@@ -87,7 +92,8 @@ impl Runtime {
                 self.state.helper_installed=true;
                 if status["running"].as_bool()==Some(true){
                     diag_info!("recover","stopping orphan helper kernel");
-                    helper_result=Helper::call(Request::StopMihomo).await.map(|_|());
+                    let stop=if status["crashRecovery"].as_bool()==Some(true){Request::StopCore}else{Request::StopLegacyCore};
+                    helper_result=Helper::call(stop).await.map(|_|());
                 }
             }
             Err(err)=>{diag_info!("recover","helper status unavailable during startup recovery: {err:?}");}
@@ -122,13 +128,14 @@ impl Runtime {
         self.cancel_streams();
         let proxy=platform::restore_proxy(&self.dir);
         if proxy.is_ok(){self.state.system_proxy=false;}
-        let helper=if matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun || self.state.helper_installed {
-            Helper::call(Request::StopMihomo).await.map(|_|())
+        let helper=if matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun {
+            Helper::call(Request::StopCore).await.map(|_|())
         }else{Ok(())};
         if helper.is_ok(){self.state.tun=false;}
         let process=self.process.stop().map_err(|e|{diag_error!("kernel","process.stop failed: {e}");AppNotice::KernelUnavailable});
         if process.is_ok() && !self.state.tun{self.kernel=None;}
         self.state.running=self.kernel.is_some();
+        if proxy.is_ok() && helper.is_ok() && process.is_ok() { self.disarm_if_idle(); }
         if !self.state.running {
             for group in &mut self.proxy_groups { group.restore_saved(&self.state.prefs); }
         }
@@ -136,6 +143,19 @@ impl Runtime {
         let _=app.emit("connections-tick",serde_json::json!({"connections":[],"uploadTotal":0,"downloadTotal":0}));
         self.publish(app);
         proxy.and(helper).and(process)
+    }
+
+    fn arm_watchdog(&mut self) -> Result<(), AppNotice> {
+        self.watchdog.arm(&self.dir).map_err(|error| {
+            diag_error!("watchdog", "arm before changing network settings failed: {error}");
+            AppNotice::NetworkProtectionUnavailable
+        })
+    }
+
+    fn disarm_if_idle(&mut self) {
+        if !self.state.system_proxy && !self.state.tun && !self.dir.join("proxy_snapshot.json").exists() {
+            if let Err(error) = self.watchdog.disarm() { diag_warn!("watchdog", "disarm failed: {error}"); }
+        }
     }
 
     pub async fn handle_error(&mut self,app:&AppHandle,error:AppNotice)->AppNotice{
@@ -184,10 +204,11 @@ impl Runtime {
         if let Some(proxy)=system{next.preferred_system_proxy=proxy;}
         if !next.preferred_system_proxy && !next.preferred_tun{next.preferred_system_proxy=true;}
         next.active_plan_id=Some(id);
-        let helper_available=Helper::call(Request::Status).await.is_ok();
-        self.state.helper_installed=helper_available;
-        let effective_tun=if next.preferred_tun && !helper_available{
-            if tun==Some(true){return Err(AppNotice::TunHelperRequired)}
+        let helper=Helper::call(Request::Status).await;
+        self.state.helper_installed=helper.is_ok();
+        let guarded=helper.as_ref().is_ok_and(|status|status["crashRecovery"].as_bool()==Some(true));
+        let effective_tun=if next.preferred_tun && !guarded{
+            if tun==Some(true){return Err(if self.state.helper_installed{AppNotice::TunHelperUpgradeRequired}else{AppNotice::TunHelperRequired})}
             diag_warn!("connect","helper unavailable; downgrading connection to system proxy only");
             false
         }else{next.preferred_tun};
@@ -268,10 +289,13 @@ impl Runtime {
         }
     }
     async fn start(&mut self,app:&AppHandle,prefs:&Preferences,profile:&str)->Result<(),AppNotice>{
-        let use_helper=self.state.helper_installed || prefs.preferred_tun;
+        if prefs.preferred_system_proxy || prefs.preferred_tun { self.arm_watchdog()?; }
+        let use_helper=prefs.preferred_tun;
         if use_helper{
+            let status=Helper::call(Request::Status).await?;
+            if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
             diag_info!("kernel","starting helper kernel (tun={}) port={}",prefs.preferred_tun,prefs.port);
-            Helper::call(Request::StartMihomo(kernel::options(profile,prefs,prefs.preferred_tun))).await?;
+            Helper::call(Request::StartCore(kernel::options(profile,prefs,prefs.preferred_tun))).await?;
             self.state.helper_installed=true;
             self.state.tun=prefs.preferred_tun;
             self.kernel=Some(Kernel::Helper);
@@ -314,6 +338,7 @@ impl Runtime {
             let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
             return self.connect(app,id,Some(next.preferred_tun),Some(next.preferred_system_proxy)).await;
         }
+        if changes.tun==Some(true) || changes.system_proxy==Some(true) { self.arm_watchdog()?; }
         let mut loaded_mode = false;
         let mut patched_mode = false;
         if self.state.running{
@@ -338,8 +363,11 @@ impl Runtime {
                     }
                 }else{
                     let source=self.profile(id)?.yaml;
-                    if next.preferred_tun && Helper::call(Request::Status).await.is_err(){return Err(AppNotice::TunHelperRequired)}
-                    self.state.helper_installed=true;
+                    if next.preferred_tun {
+                        let status=Helper::call(Request::Status).await.map_err(|_|AppNotice::TunHelperRequired)?;
+                        if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
+                        self.state.helper_installed=true;
+                    }
                     self.stop(app).await?;
                     if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
                     loaded_mode = true;
@@ -379,7 +407,7 @@ impl Runtime {
             }
             return Err(error);
         }
-        self.state.prefs=next;self.publish(app);Ok(())
+        self.state.prefs=next;self.disarm_if_idle();self.publish(app);Ok(())
     }
     pub async fn sync(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
         let auth=app.state::<Auth>();

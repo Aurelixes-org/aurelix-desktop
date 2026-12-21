@@ -10,6 +10,23 @@ use std::{
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tempfile::NamedTempFile;
 
+pub const CORE_PID_FILE: &str = "aurelix-core.pid.json";
+pub const LEGACY_PID_FILE: &str = "kernel.pid.json";
+
+pub fn recover_records(directory: &Path, executable: &Path, config: &Path) -> io::Result<()> {
+    let mut result = Ok(());
+    for name in [CORE_PID_FILE, LEGACY_PID_FILE] {
+        let record = directory.join(name);
+        if record.exists() {
+            let recovered = config.canonicalize().and_then(|config| {
+                MihomoProcessManager::new(record).recover(executable, &config)
+            });
+            result = result.and(recovered);
+        }
+    }
+    result
+}
+
 #[derive(Serialize, Deserialize)]
 struct Identity {
     pid: u32,
@@ -48,11 +65,15 @@ impl Identity {
 pub struct MihomoProcessManager {
     child: Option<Child>,
     record: PathBuf,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
 }
 impl MihomoProcessManager {
     pub fn new(record: PathBuf) -> Self {
         Self {
             record,
+            #[cfg(windows)]
+            job: None,
             child: None,
         }
     }
@@ -78,6 +99,23 @@ impl MihomoProcessManager {
         let config = config.canonicalize()?;
         self.recover(&exe, &config)?;
         let mut command = Command::new(&exe);
+        #[cfg(target_os = "linux")]
+        if !_privileged {
+            use std::os::unix::process::CommandExt;
+            let parent_pid = std::process::id() as libc::pid_t;
+            // Covers a parent crash between spawning the kernel and persisting its PID.
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::getppid() != parent_pid {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    Ok(())
+                });
+            }
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -117,6 +155,17 @@ impl MihomoProcessManager {
                 e
             })?;
         let pid = child.id();
+        #[cfg(windows)]
+        let job = match kill_on_close_job(&child) {
+            Ok(job) => job,
+            Err(error) => {
+                diag_error!("process", "failed to attach core to a kill-on-close job: {error}");
+                if let Err(cause) = child.kill().and_then(|_| child.wait().map(|_| ())) {
+                    diag_error!("process", "cleanup after failed job assignment failed: {cause}");
+                }
+                return Err(error);
+            }
+        };
         let save = (|| {
             let id = Identity::read(pid, &exe, &config)?;
             let mut file =
@@ -134,6 +183,8 @@ impl MihomoProcessManager {
         }
         diag_info!("process", "kernel spawned pid={pid}");
         self.child = Some(child);
+        #[cfg(windows)]
+        { self.job = Some(job); }
         Ok(())
     }
     pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
@@ -178,6 +229,9 @@ impl MihomoProcessManager {
             None => Ok(false),
         }
     }
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
     pub fn stop(&mut self) -> io::Result<()> {
         let Some(child) = self.child.as_mut() else {
             return Ok(());
@@ -197,8 +251,32 @@ impl MihomoProcessManager {
             child.wait()?;
         }
         self.child = None;
-        fs::remove_file(&self.record)
+        #[cfg(windows)]
+        { self.job = None; }
+        match fs::remove_file(&self.record) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
+}
+
+#[cfg(windows)]
+fn kill_on_close_job(child: &Child) -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
+        JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() { return Err(io::Error::last_os_error()); }
+    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if unsafe { SetInformationJobObject(job.as_raw_handle(), JobObjectExtendedLimitInformation, (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of_val(&limits) as u32) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 { return Err(io::Error::last_os_error()); }
+    Ok(job)
 }
 impl Drop for MihomoProcessManager {
     fn drop(&mut self) {

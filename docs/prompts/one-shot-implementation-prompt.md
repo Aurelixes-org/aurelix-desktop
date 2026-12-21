@@ -61,7 +61,7 @@ Read all files in this repository first:
 7. Implement `crates/helper-service` & `crates/helper-client`:
    - Standalone `aurelix-helper` privileged daemon speaking newline-delimited JSON over Windows Named Pipe (DACL-protected) / Linux UDS `/run/aurelix-helper.sock` (`SO_PEERCRED`-verified).
    - `HelperServiceManager`: one-click UAC (`ShellExecuteW("runas")`) Windows Service install/uninstall & one-click `pkexec` Linux `systemd` service install/uninstall.
-   - `PrivilegedHelperClient::stop_mihomo_synchronously` (1s timeout) for clean exit teardown.
+   - `PrivilegedHelperClient::stop_core_synchronously` (1s timeout) for clean exit teardown.
 
 ### Phase 2 — Tauri Host, Lifecycle Guard & Exit Safety (`src-tauri/`)
 1. Wire all Tauri IPC commands and typed event streams (`traffic-tick`, `connections-tick`, `log-entry`, `state-changed`, `deep-link-auth`).

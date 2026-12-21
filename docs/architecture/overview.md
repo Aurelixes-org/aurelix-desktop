@@ -72,13 +72,15 @@ aurelix-desktop/
 - **Kernel**: Official unmodified **Mihomo `v1.19.35`**. Never fork or patch Mihomo.
 - **Transport (Zero Local TCP Port Conflicts)**:
   - **Linux**: `external-controller-unix` over Unix Domain Socket:
-    - User mode: `/run/user/<uid>/aurelix/core.sock`
-    - Privileged TUN mode: `/run/aurelix-private/core.sock`
+    - User mode: `/run/user/<uid>/aurelix/aurelix-core.sock`
+    - Privileged TUN mode: `/run/aurelix-private/aurelix-core.sock`
     - Always enforce path length `< 100` bytes (`sun_path` limit is 108 bytes on Linux).
     - Require owner-only (0700) parent directories, owned by the session user or root respectively. The Helper mediates privileged controller access. Reject unsafe paths, including symlinks.
   - **Windows**: `external-controller-pipe` over Named Pipe:
-    - User mode: `\\.\pipe\aurelix-mihomo-<sid>`
-    - Privileged TUN mode: `\\.\pipe\aurelix-mihomo-tun`
+    - User mode: `\\.\pipe\aurelix-core-<sid>`
+    - Privileged TUN mode: `\\.\pipe\aurelix-core-service`
+
+- **Crash recovery** uses `aurelix-watchdog`, armed before changes to system proxy or TUN DNS. A pipe carries the normal disarm signal. On unexpected exit the watchdog restores the user proxy snapshot and recovers the user core from its verified `aurelix-core.pid.json` record. The Helper owns the privileged DNS snapshot and independently monitors the authenticated client process. On Windows, a job that forbids process breakaway prevents arming, so the app leaves the network settings untouched. Recovery events are recorded in `watchdog.log` in the app data directory.
 - **Runtime Config Injection (`MihomoConfigBuilder`)**:
   - Reject empty or HTML responses before writing any profile.
   - Inject runtime header: `mixed-port`, `allow-lan`, `mode`, `log-level`, `external-controller-unix` (Linux) or `external-controller-pipe` (Windows).

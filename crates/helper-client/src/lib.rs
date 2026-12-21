@@ -24,7 +24,13 @@ pub enum Feed{Traffic,Connections,Logs}
 #[derive(Serialize,Deserialize)]
 #[serde(tag="command",rename_all="camelCase",deny_unknown_fields)]
 pub enum Request{
-    Ping,Status,StartMihomo(StartOptions),Reload(StartOptions),StopMihomo,
+    Ping,Status,
+    #[serde(alias = "startMihomo")]
+    StartCore(StartOptions),
+    Reload(StartOptions),StopCore,
+    #[serde(rename = "stopMihomo")]
+    StopLegacyCore,
+    RecoverOwner{pid:u32},
     Version,Proxies,SetMode{mode:ProxyMode},SetTun{enable:bool},Select{group:String,node:String},CloseConnections{id:Option<Uuid>},Subscribe{feed:Feed}
 }
 
@@ -91,12 +97,12 @@ impl PrivilegedHelperClient{
     pub async fn subscribe(feed:Feed)->Result<BufReader<Stream>,AppNotice>{
         tokio::time::timeout(Duration::from_secs(5),Self::begin(Request::Subscribe{feed})).await.map_err(|_|{diag_error!("helper-client","subscribe timed out after 5s");AppNotice::KernelNotReady})?.map(|(_,stream)|stream)
     }
-    pub fn stop_mihomo_synchronously()->Result<(),AppNotice>{
+    pub fn stop_core_synchronously()->Result<(),AppNotice>{
         // Safe even when called by an exit callback already on the async runtime.
         std::thread::spawn(||{
             let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|{diag_error!("helper-client","build sync rt failed: {e}");AppNotice::HelperDaemonDidNotStart})?;
-            rt.block_on(async{tokio::time::timeout(Duration::from_secs(1),Self::call(Request::StopMihomo)).await.map_err(|_|{diag_warn!("helper-client","stop_mihomo_synchronously timed out");AppNotice::HelperDaemonDidNotStart})?.map(|_|())})
-        }).join().map_err(|_|{diag_error!("helper-client","stop_mihomo_synchronously thread panicked");AppNotice::HelperDaemonDidNotStart})?
+            rt.block_on(async{tokio::time::timeout(Duration::from_secs(1),Self::call(Request::StopCore)).await.map_err(|_|{diag_warn!("helper-client","stop helper core timed out");AppNotice::HelperDaemonDidNotStart})?.map(|_|())})
+        }).join().map_err(|_|{diag_error!("helper-client","synchronous core cleanup thread panicked");AppNotice::HelperDaemonDidNotStart})?
     }
 }
 pub struct HelperServiceManager;

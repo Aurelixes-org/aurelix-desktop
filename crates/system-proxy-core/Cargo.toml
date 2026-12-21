@@ -11,5 +11,5 @@ fs2 = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = {version="0.61",features=["Win32_Networking_WinInet"]}
+windows-sys = {version="0.61",features=["Win32_Networking_WinInet","Win32_NetworkManagement_IpHelper","Win32_System_LibraryLoader"]}
 uuid = "1"

@@ -2,7 +2,7 @@ use crate::{
     install,
     runtime::{self, Runtime},
 };
-use aurelix_shared::{diag_error, diag_info, diag_warn, AppNotice};
+use aurelix_shared::{diag_error, diag_info, AppNotice};
 use helper_client::{PIPE, SERVICE_NAME};
 use std::{
     ffi::{OsStr, OsString},
@@ -15,7 +15,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
-    ptr::{null, null_mut},
+    ptr::null_mut,
     sync::Arc,
     time::Duration,
 };
@@ -47,7 +47,7 @@ use windows_sys::Win32::{
 };
 
 pub const TUN_DEVICE: &str = "aurelix-tun";
-const CONTROLLER_PIPE: &str = r"\\.\pipe\aurelix-mihomo-tun";
+const CONTROLLER_PIPE: &str = r"\\.\pipe\aurelix-core-service";
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
@@ -127,11 +127,15 @@ fn process_creation_time(pid: u32) -> io::Result<u64> {
         {
             return Err(io::Error::last_os_error());
         }
+        if exit.dwHighDateTime != 0 || exit.dwLowDateTime != 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         Ok(((created.dwHighDateTime as u64) << 32) | (created.dwLowDateTime as u64))
     }
 }
 
 impl Peer {
+    pub fn pid(&self) -> u32 { self.pid }
     pub fn alive(&self) -> Result<bool, AppNotice> {
         match process_creation_time(self.pid) {
             Ok(created) => Ok(created == self.created),
@@ -279,17 +283,11 @@ async fn run_server(mut shutdown: watch::Receiver<bool>) -> io::Result<()> {
     let runtime = Arc::new(Mutex::new(Runtime::new()?));
     let slots = Arc::new(Semaphore::new(32));
     let mut server = create_pipe(&owner_sid, true)?;
-    let mut interval = tokio::time::interval(Duration::from_secs(1));
 
     diag_info!("helper", "Windows helper service listening on {PIPE}");
     let result = loop {
         tokio::select! {
             _ = shutdown.changed() => break Ok(()),
-            _ = interval.tick() => {
-                if let Err(notice) = runtime.lock().await.reap() {
-                    diag_warn!("helper", "reap error: {notice:?}");
-                }
-            }
             connected = server.connect() => {
                 if let Err(e) = connected {
                     diag_error!("helper", "pipe connect failed: {e}");

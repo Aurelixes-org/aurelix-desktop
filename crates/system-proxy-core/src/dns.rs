@@ -159,13 +159,13 @@ pub mod linux {
         } else {
             Ok(())
         };
-        // Fallback cleanup even if snapshot was missing or partial: revert any link still pointing to 198.18.0.2
-        if let Ok(dns_out) = output("resolvectl", &["dns"]) {
-            for link in parse_stale_resolved_links(&dns_out) {
-                let _ = output("resolvectl", &["revert", &link]);
+        // A launcher crash can leave the virtual link present while its core is still being stopped.
+        // Never sweep physical links: the snapshot is the authority for changes to those links.
+        if let Ok(dns_out) = output("resolvectl", &["dns", "aurelix-tun"]) {
+            if parse_stale_resolved_links(&dns_out).iter().any(|link| link == "aurelix-tun") {
+                let _ = output("resolvectl", &["revert", "aurelix-tun"]);
             }
         }
-        let _ = cleanup_stale_resolv_file(Path::new(RESOLV));
         flush_cache();
         snapshot_result
     }
@@ -173,6 +173,14 @@ pub mod linux {
 #[cfg(windows)]
 pub mod windows {
     use super::*;
+    use transaction::Settings;
+    use windows_sys::{core::{w, GUID}, Win32::{
+        Foundation::FreeLibrary,
+        NetworkManagement::IpHelper::{DNS_INTERFACE_SETTINGS, DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_NAMESERVER},
+        System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
+    }};
+    #[link(name = "dnsapi")]
+    extern "system" { fn DnsFlushResolverCache() -> i32; }
     #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
     pub struct Servers {
         guid: String,
@@ -201,23 +209,25 @@ pub mod windows {
             })
         }
         fn write(&self, key: &str, value: &Servers) -> io::Result<()> {
-            let guid = uuid::Uuid::parse_str(key)
-                .map_err(io::Error::other)?
-                .to_string();
+            let guid = uuid::Uuid::parse_str(key).map_err(io::Error::other)?;
             let ip_list = value
                 .static_servers
                 .split(|ch: char| ch == ',' || ch.is_whitespace())
                 .filter(|s| !s.is_empty())
                 .map(|s| {
-                    s.parse::<std::net::IpAddr>()
-                        .map(|ip| format!("'{ip}'"))
-                        .map_err(io::Error::other)
+                    s.parse::<std::net::IpAddr>().map_err(io::Error::other)
                 })
                 .collect::<io::Result<Vec<_>>>()?;
+            // Prefer the native API. Previous Windows 10 releases expose only the legacy path.
+            if ip_list.iter().all(std::net::IpAddr::is_ipv4)
+                && set_native(guid, &ip_list.iter().map(ToString::to_string).collect::<Vec<_>>().join(","))
+                && (!ip_list.is_empty() || self.read(key)?.static_servers.is_empty()) {
+                return Ok(());
+            }
             let mode = if ip_list.is_empty() {
                 "-ResetServerAddresses".into()
             } else {
-                format!("-ServerAddresses @({})", ip_list.join(","))
+                format!("-ServerAddresses @('{}')", ip_list.iter().map(ToString::to_string).collect::<Vec<_>>().join("','"))
             };
             let script=format!("$ErrorActionPreference='Stop'; $nic=Get-NetAdapter -IncludeHidden | Where-Object InterfaceGuid -eq '{{{guid}}}'; if ($null -eq $nic) {{throw 1}}; Set-DnsClientServerAddress -InterfaceIndex $nic.ifIndex {mode}");
             output(
@@ -227,7 +237,27 @@ pub mod windows {
             .map(|_| ())
         }
         fn notify(&self) -> io::Result<()> {
-            output("ipconfig.exe", &["/flushdns"]).map(|_| ())
+            if unsafe { DnsFlushResolverCache() } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        }
+    }
+    fn set_native(id: uuid::Uuid, servers: &str) -> bool {
+        let mut names = servers.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let settings = DNS_INTERFACE_SETTINGS {
+            Version: DNS_INTERFACE_SETTINGS_VERSION1,
+            Flags: DNS_SETTING_NAMESERVER as u64,
+            NameServer: names.as_mut_ptr(),
+            ..Default::default()
+        };
+        unsafe {
+            let library = LoadLibraryExW(w!("iphlpapi.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if library.is_null() { return false; }
+            let set = GetProcAddress(library, c"SetInterfaceDnsSettings".as_ptr().cast());
+            let success = if let Some(set) = set {
+                let set: unsafe extern "system" fn(GUID, *const DNS_INTERFACE_SETTINGS) -> u32 = std::mem::transmute(set);
+                set(GUID::from_u128(id.as_u128()), &settings) == 0
+            } else { false };
+            FreeLibrary(library);
+            success
         }
     }
     pub fn takeover(directory: &Path, id: uuid::Uuid) -> io::Result<()> {
@@ -245,23 +275,16 @@ pub mod windows {
         )
     }
     pub fn flush_cache() {
-        let _ = output("ipconfig.exe", &["/flushdns"]);
+        let _ = Dns.notify();
     }
     pub fn restore(directory: &Path) -> io::Result<()> {
         let snapshot = directory.join("tun_dns_snapshot.json");
-        let snapshot_result = if snapshot.exists() {
+        if snapshot.exists() {
             transaction::restore_all(&snapshot, &Dns)
         } else {
+            flush_cache();
             Ok(())
-        };
-        // Fallback cleanup even if snapshot was missing: reset any active adapter still pointing to 198.18.0.2
-        let fallback_script = "$ErrorActionPreference='SilentlyContinue'; Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses -contains '198.18.0.2' } | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.InterfaceIndex -ResetServerAddresses }";
-        let _ = output(
-            "powershell.exe",
-            &["-NonInteractive", "-NoProfile", "-Command", fallback_script],
-        );
-        flush_cache();
-        snapshot_result
+        }
     }
 }
 

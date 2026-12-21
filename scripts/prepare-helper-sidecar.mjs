@@ -28,7 +28,7 @@ const triple = explicitTarget || hostTriple();
 const isWindows = triple.includes("windows");
 const exeExt = isWindows ? ".exe" : "";
 
-const cargoArgs = ["build", "-p", "aurelix-helper"];
+const cargoArgs = ["build", "-p", "aurelix-helper", "-p", "aurelix-watchdog"];
 if (release) cargoArgs.push("--release");
 if (explicitTarget) cargoArgs.push("--target", explicitTarget);
 
@@ -36,19 +36,14 @@ console.log(`[prepare-helper] Running: cargo ${cargoArgs.join(" ")}`);
 execFileSync("cargo", cargoArgs, { cwd: root, stdio: "inherit" });
 
 const profileDir = release ? "release" : "debug";
-const builtPath = explicitTarget
-  ? path.join(root, "target", explicitTarget, profileDir, `aurelix-helper${exeExt}`)
-  : path.join(root, "target", profileDir, `aurelix-helper${exeExt}`);
-
-if (!fs.existsSync(builtPath)) {
-  throw new Error(`Built aurelix-helper binary not found at ${builtPath}`);
-}
-
 const binDir = path.join(root, "src-tauri", "binaries");
 fs.mkdirSync(binDir, { recursive: true });
-const destPath = path.join(binDir, `aurelix-helper-${triple}${exeExt}`);
-fs.copyFileSync(builtPath, destPath);
-if (!isWindows) {
-  fs.chmodSync(destPath, 0o755);
+for (const sidecar of ["aurelix-helper", "aurelix-watchdog"]) {
+  const parts = explicitTarget ? [explicitTarget, profileDir] : [profileDir];
+  const builtPath = path.join(root, "target", ...parts, `${sidecar}${exeExt}`);
+  if (!fs.existsSync(builtPath)) throw new Error(`Built ${sidecar} binary not found at ${builtPath}`);
+  const destPath = path.join(binDir, `${sidecar}-${triple}${exeExt}`);
+  fs.copyFileSync(builtPath, destPath);
+  if (!isWindows) fs.chmodSync(destPath, 0o755);
+  console.log(`[prepare-helper] Staged ${destPath}`);
 }
-console.log(`[prepare-helper] Staged ${destPath}`);

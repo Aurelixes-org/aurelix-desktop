@@ -14,6 +14,7 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-clipboard-manager = "2"
+aurelix-watchdog = { path = "../crates/aurelix-watchdog" }
 aurelix-service = {path="../crates/aurelix-service"}
 aurelix-shared.workspace = true
 serde.workspace = true

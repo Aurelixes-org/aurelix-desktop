@@ -39,9 +39,9 @@ This file defines the engineering rules, architectural boundaries, and workflows
    - `WS /connections` must only stream while the Connections page is mounted/visible.
 2. **Mihomo Control Plane (`crates/mihomo-core`)**:
    - Communicate over OS-native local IPC — never bind a public or conflicting local TCP port for the controller:
-     - **Linux**: Unix Domain Socket (`external-controller-unix`), path kept well under 104 bytes (User: `/run/user/<uid>/aurelix/core.sock`, Helper: `/run/aurelix-private/core.sock`).
+     - **Linux**: Unix Domain Socket (`external-controller-unix`), path kept well under 104 bytes (User: `/run/user/<uid>/aurelix/aurelix-core.sock`, Helper: `/run/aurelix-private/aurelix-core.sock`).
      - Require owner-only (0700) parent directories, owned by the session user or root respectively. The Helper mediates privileged controller access. Reject unsafe paths, including symlinks.
-     - **Windows**: Named Pipe (`external-controller-pipe`, e.g. `\\.\pipe\aurelix-mihomo-<sid>` for User mode and `\\.\pipe\aurelix-mihomo-tun` for Helper mode).
+     - **Windows**: Named Pipe (`external-controller-pipe`, `\\.\pipe\aurelix-core-<sid>` for User mode and `\\.\pipe\aurelix-core-service` for Helper mode).
    - After `PUT /configs?force=true` hot-reload, always poll `GET /version` until the control pipe/socket re-binds before re-subscribing streams.
 3. **System Proxy Safety (`crates/system-proxy-core`)**:
    - **Never leave the user offline.** Always atomically persist `proxy_snapshot.json` *before* mutating OS proxy settings.

@@ -24,7 +24,8 @@
     "active": true,
     "externalBin": [
       "binaries/aurelix-core",
-      "binaries/aurelix-helper"
+      "binaries/aurelix-helper",
+      "binaries/aurelix-watchdog"
     ],
     "resources": [
       "resources/*"

@@ -29,6 +29,7 @@ Standard operating procedure for building, signing, publishing, and rolling back
 Every bundle automatically includes:
 - `aurelix-core` / `aurelix-core.exe` — Official unmodified Mihomo `v1.19.35` fetched & SHA-256 verified by `scripts/fetch-mihomo.sh`.
 - `aurelix-helper` / `aurelix-helper.exe` — Privileged TUN helper service compiled & staged by `scripts/prepare-helper-sidecar.mjs`.
+- `aurelix-watchdog` / `aurelix-watchdog.exe` — Unprivileged network recovery sidecar, staged by the same script.
 - `resources/GeoSite.dat` & `resources/GeoIP.dat` — Bundled geodata copied into data directories on first kernel start for offline instant startup.
 
 ---

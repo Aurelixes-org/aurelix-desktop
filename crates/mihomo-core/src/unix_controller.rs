@@ -40,7 +40,7 @@ impl UnixController {
             Err(e) => return Err(e),
         }
         private_dir(directory, uid)?;
-        let path = directory.join("core.sock");
+        let path = directory.join("aurelix-core.sock");
         if path.as_os_str().as_bytes().len() >= 100 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -56,6 +56,14 @@ impl UnixController {
 
     pub fn path(&self) -> &Path {
         &self.0
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn remove(&self) -> io::Result<()> {
+        match fs::remove_file(&self.0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 }
 
@@ -87,7 +95,7 @@ mod tests {
         let dir = temp.path().join("private");
         let uid = unsafe { libc::geteuid() };
         let socket = UnixController::prepare(&dir, uid).unwrap();
-        assert_eq!(socket.path(), dir.join("core.sock"));
+        assert_eq!(socket.path(), dir.join("aurelix-core.sock"));
         fs::write(socket.path(), b"").unwrap();
         assert!(UnixController::prepare(&dir, uid).is_err());
         fs::remove_file(socket.path()).unwrap();

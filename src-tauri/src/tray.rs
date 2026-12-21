@@ -264,14 +264,6 @@ fn build_menu(
         .build(app)?;
         menu.append(&status_header)?;
 
-        if let Some(plan_name) = &state.active_plan_name {
-            let plan_text = format!("{}: {plan_name}", store.get("menuPlanPrefix"));
-            let plan_item = MenuItemBuilder::with_id("tray_plan", plan_text)
-                .enabled(false)
-                .build(app)?;
-            menu.append(&plan_item)?;
-        }
-
         let open_item =
             MenuItemBuilder::with_id("tray_open", store.get("menuOpenWindow")).build(app)?;
         menu.append(&open_item)?;
@@ -287,35 +279,13 @@ fn build_menu(
             MenuItemBuilder::with_id("tray_toggle_kernel", toggle_kernel_label).build(app)?;
         menu.append(&toggle_kernel)?;
 
-        let sys_proxy_checked = if state.running {
-            state.system_proxy
-        } else {
-            state.prefs.preferred_system_proxy
-        };
-        let sys_proxy_label = if sys_proxy_checked {
-            store.get("menuSystemProxyActive")
-        } else {
-            store.get("menuEnableSystemProxy")
-        };
-        let sys_proxy = CheckMenuItemBuilder::with_id("tray_system_proxy", sys_proxy_label)
-            .checked(sys_proxy_checked)
+        let sys_proxy = CheckMenuItemBuilder::with_id("tray_system_proxy", store.get("menuSystemProxy"))
+            .checked(state.system_proxy)
             .build(app)?;
         menu.append(&sys_proxy)?;
 
-        let tun_checked = if state.running {
-            state.tun
-        } else {
-            state.prefs.preferred_tun
-        };
-        let tun_label = if !state.helper_installed {
-            store.get("menuTunInstallHint")
-        } else if tun_checked {
-            store.get("menuTunActive")
-        } else {
-            store.get("menuEnableTun")
-        };
-        let tun_item = CheckMenuItemBuilder::with_id("tray_tun", tun_label)
-            .checked(tun_checked)
+        let tun_item = CheckMenuItemBuilder::with_id("tray_tun", store.get("menuEnhancedMode"))
+            .checked(state.tun)
             .enabled(state.helper_installed)
             .build(app)?;
         menu.append(&tun_item)?;
@@ -431,17 +401,14 @@ fn handle_menu_event(app: AppHandle, id: String) {
             tauri::async_runtime::spawn(async move {
                 let controller = app.state::<AppController>();
                 let mut runtime = controller.runtime.lock().await;
-                let next = !(if runtime.state.running {
-                    runtime.state.system_proxy
-                } else {
-                    runtime.state.prefs.preferred_system_proxy
-                });
+                let next = !runtime.state.system_proxy;
                 let changes = Changes {
                     system_proxy: Some(next),
                     ..Changes::default()
                 };
                 if let Err(err) = runtime.preferences(&app, changes).await {
                     aurelix_shared::diag_error!("tray", "toggle system proxy failed: {err:?}");
+                    refresh(&app, &runtime);
                     let _ = app.emit("notice", err);
                 }
             });
@@ -450,17 +417,14 @@ fn handle_menu_event(app: AppHandle, id: String) {
             tauri::async_runtime::spawn(async move {
                 let controller = app.state::<AppController>();
                 let mut runtime = controller.runtime.lock().await;
-                let next = !(if runtime.state.running {
-                    runtime.state.tun
-                } else {
-                    runtime.state.prefs.preferred_tun
-                });
+                let next = !runtime.state.tun;
                 let changes = Changes {
                     tun: Some(next),
                     ..Changes::default()
                 };
                 if let Err(err) = runtime.preferences(&app, changes).await {
                     aurelix_shared::diag_error!("tray", "toggle tun failed: {err:?}");
+                    refresh(&app, &runtime);
                     let _ = app.emit("notice", err);
                 }
             });

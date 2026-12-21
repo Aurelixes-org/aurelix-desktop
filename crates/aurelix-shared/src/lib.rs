@@ -29,6 +29,8 @@ pub enum AppNotice {
         plan_name: String,
     },
     TunHelperRequired,
+    TunHelperUpgradeRequired,
+    NetworkProtectionUnavailable,
     InvalidPortRange,
     LaunchAtLoginFailed {
         detail: String,

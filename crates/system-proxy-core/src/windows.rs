@@ -39,13 +39,14 @@ impl Setting for RegistryField<'_> {
     }
 }
 fn refresh() -> io::Result<()> {
+    let mut result = Ok(());
     for option in [INTERNET_OPTION_SETTINGS_CHANGED, INTERNET_OPTION_REFRESH] {
         if unsafe { InternetSetOptionW(std::ptr::null_mut(), option, std::ptr::null_mut(), 0) } == 0
         {
-            return Err(io::Error::last_os_error());
+            result = result.and(Err(io::Error::last_os_error()));
         }
     }
-    Ok(())
+    result
 }
 pub struct WindowsSystemProxy {
     dir: std::path::PathBuf,

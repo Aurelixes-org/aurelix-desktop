@@ -257,6 +257,7 @@ version = "0.1.0"
 dependencies = [
  "aurelix-service",
  "aurelix-shared",
+ "aurelix-watchdog",
  "chrono",
  "futures-util",
  "helper-client",
@@ -332,6 +333,19 @@ name = "aurelix-shared"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "aurelix-watchdog"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "helper-client",
+ "libc",
+ "mihomo-core",
+ "system-proxy-core",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
