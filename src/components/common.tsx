@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Check,Shield,ShieldCheck,X,LoaderCircle} from "lucide-react";
 import {catalog,notice,type Label} from "../i18n/catalog";
-import {bytes,useCopy} from "../i18n/format";
-import {preferences,report,useApp,useTraffic,type Mode,type DesktopState} from "../stores/desktop";
+import {bytes,fmt,useCopy} from "../i18n/format";
+import {command,preferences,report,useApp,useTraffic,type Mode,type DesktopState} from "../stores/desktop";
 
 export function BrandMark({size=18,badge=false}:{size?:number;badge?:boolean}){
  const svg=<svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true"><g fill="currentColor"><path d="M8 54 27 10h8l10 22-11 6-3-8-10 24Z"/><path d="m36 43 12-7 8 18H43Z"/></g></svg>;
@@ -37,6 +37,23 @@ export function Banner(){
  const info=kind==="recovered"||kind==="upToDate";
  const text=kind==="recovered"?t.recoveredProxyNotice:kind==="upToDate"?t.upToDate:notice(locale,error);
  return <aside className={info?"info":""} role="alert">{info&&<Check size={16}/>}<span>{text}</span><button aria-label={t.close} className="icon" onClick={()=>useApp.setState({error:null})}><X size={16}/></button></aside>
+}
+export function UpdateDialog(){
+ const {t}=useCopy(),update=useApp(s=>s.availableUpdate),progress=useApp(s=>s.updateProgress),action=useAction();
+ if(!update?.available)return null;
+ const version=update.version?(update.version.startsWith("v")?update.version:`v${update.version}`):"";
+ const baseMessage=fmt(t.updateDialogMessageFormat,version);
+ const description=update.notes?`${baseMessage}\n\n${update.notes}`:baseMessage;
+ const percent=progress&&progress.total&&progress.total>0?Math.min(100,Math.round((progress.downloaded/progress.total)*100)):null;
+ const close=()=>{if(!action.busy)useApp.setState({availableUpdate:null,updateProgress:null})};
+ return <Dialog title={t.updateDialogTitle} description={description} close={close}>
+  <button type="button" disabled={action.busy} onClick={close}>{t.updateDialogLater}</button>
+  <button type="button" className="primary" disabled={action.busy} onClick={()=>void action.run(async()=>{
+   useApp.setState({updateProgress:null});
+   await command("install_update");
+   useApp.setState({availableUpdate:null,updateProgress:null});
+  })}>{action.busy&&<Spinner/>}{action.busy?(percent!==null?fmt(t.updateDownloadingFormat,percent):t.updateDownloading):t.updateDialogInstall}</button>
+ </Dialog>
 }
 export function Upgrade(){const active=useApp(s=>s.upgrade),{t}=useCopy();return active?<div className="upgrade" role="status">{t.updateRequiredPrefix}</div>:null}
 export function Spinner(){return <LoaderCircle className="spin" size={14} aria-hidden/>}

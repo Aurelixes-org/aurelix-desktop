@@ -490,7 +490,17 @@ fn handle_menu_event(app: AppHandle, id: String) {
                                 },
                             );
                         }
-                        Ok(Some(_)) => {}
+                        Ok(Some(u)) => {
+                            aurelix_shared::diag_info!("tray", "update available version={}", u.version);
+                            let _ = app.emit(
+                                "update-available",
+                                crate::commands::UpdateInfo {
+                                    available: true,
+                                    version: Some(u.version),
+                                    notes: u.body,
+                                },
+                            );
+                        }
                     },
                     Err(err) => {
                         aurelix_shared::diag_error!("tray", "updater init failed: {err}");

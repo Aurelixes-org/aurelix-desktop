@@ -18,7 +18,9 @@ export interface Traffic {up:number;down:number}
 export interface Connection {id:string;metadata:{host?:string;destinationIP?:string;destinationPort?:string;process?:string;processPath?:string}; rule:string; chains:string[];upload:number;download:number}
 export interface Connections {connections:Connection[]|null;uploadTotal:number;downloadTotal:number}
 export interface Log {id:number;at:number;type:string;payload:string}
-export const useApp=create<{desktop:DesktopState|null; error:unknown; upgrade:boolean; device:Device|null; banner:number}>(()=>({desktop:null,error:null,upgrade:false,device:null,banner:0}));
+export interface UpdateInfo {available:boolean;version?:string|null;notes?:string|null}
+export interface UpdateProgress {downloaded:number;total:number|null}
+export const useApp=create<{desktop:DesktopState|null; error:unknown; upgrade:boolean; device:Device|null; banner:number; availableUpdate:UpdateInfo|null; updateProgress:UpdateProgress|null}>(()=>({desktop:null,error:null,upgrade:false,device:null,banner:0,availableUpdate:null,updateProgress:null}));
 export const useAccount=create<{account:Account|null;devices:DeviceList["devices"];authenticated:boolean;isRestoringSession:boolean}>(()=>({account:null,devices:[],authenticated:false,isRestoringSession:isTauri()}));
 export const useProxies=create<ProxyList & {pings:Record<string,number|null|"pending">}>(()=>({proxies:[],groups:[],pings:{}}));
 export const useTraffic=create<Traffic & {history:Traffic[]}>(()=>({up:0,down:0,history:[]}));
@@ -104,6 +106,8 @@ export function startDesktopListeners(){
  register("proxies-updated",()=>{if(useAccount.getState().account)void loadProxies().catch(report)});
  register<AppNotice>("notice",report);
  register<AppNotice>("session-ended",report);
+ register<UpdateInfo>("update-available",info=>{if(info?.available)useApp.setState({availableUpdate:info,updateProgress:null})});
+ register<UpdateProgress>("update-progress",progress=>useApp.setState({updateProgress:progress}));
  register<AppNotice|null>("deep-link-auth",err=>{if(err)report(err);else void refresh().catch(report)});
  void command<Device>("device").then(device=>{if(!closed)useApp.setState({device})}).catch(report);
  void command<DesktopState>("desktop_state").then(s=>{if(!closed&&!stateReceived)applyDesktop(s)}).catch(report);

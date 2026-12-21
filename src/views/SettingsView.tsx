@@ -76,8 +76,17 @@ export function SettingsView() {
   }
 
   async function handleCheckUpdates() {
-    const res = await command<{ available?: boolean } | null>("check_update");
-    if (!res?.available) {
+    const res = await command<{ available?: boolean; version?: string | null; notes?: string | null } | null>("check_update");
+    if (res?.available) {
+      useApp.setState({
+        availableUpdate: {
+          available: true,
+          version: res.version ?? null,
+          notes: res.notes ?? null,
+        },
+        updateProgress: null,
+      });
+    } else {
       report({ kind: "upToDate" });
     }
   }

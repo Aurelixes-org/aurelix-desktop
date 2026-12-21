@@ -63,6 +63,7 @@ fn main() {
             commands::clipboard,
             commands::autostart,
             commands::check_update,
+            commands::install_update,
             commands::open_data_dir,
             commands::tray_labels,
             commands::frontend_log,
@@ -117,7 +118,7 @@ fn main() {
             });
 
             // Hourly silent subscription auto-sync with hot-reload
-            let sync_handle = handle;
+            let sync_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(3600));
                 ticker.tick().await;
@@ -135,6 +136,43 @@ fn main() {
                                 diag_error!("hourly-sync", "hourly sync failed for plan {plan_id}: {err:?}");
                             }
                         }
+                    }
+                }
+            });
+
+            // Automatic update check on startup (after 5s delay) and every 24h when auto_updates is enabled
+            let update_handle = handle;
+            tauri::async_runtime::spawn(async move {
+                use tauri_plugin_updater::UpdaterExt;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let mut ticker = tokio::time::interval(Duration::from_secs(86_400));
+                loop {
+                    ticker.tick().await;
+                    let controller = update_handle.state::<AppController>();
+                    if controller.exiting.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let enabled = controller.runtime.lock().await.state.prefs.auto_updates;
+                    if !enabled {
+                        continue;
+                    }
+                    match update_handle.updater() {
+                        Ok(updater) => match updater.check().await {
+                            Ok(Some(u)) => {
+                                diag_info!("updater", "auto-check found update version={}", u.version);
+                                let _ = update_handle.emit(
+                                    "update-available",
+                                    commands::UpdateInfo {
+                                        available: true,
+                                        version: Some(u.version),
+                                        notes: u.body,
+                                    },
+                                );
+                            }
+                            Ok(None) => diag_info!("updater", "auto-check: already up to date"),
+                            Err(err) => diag_warn!("updater", "auto-check failed: {err}"),
+                        },
+                        Err(err) => diag_warn!("updater", "auto-check updater init failed: {err}"),
                     }
                 }
             });
