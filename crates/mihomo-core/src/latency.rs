@@ -1,12 +1,9 @@
-use hickory_proto::{
-    op::{Message, MessageType, Query},
-    rr::{Name, RData, RecordType},
-};
+use crate::doh;
+use hickory_proto::op::Message;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     io,
-    net::{Ipv4Addr, SocketAddrV4, UdpSocket},
-    str::FromStr,
+    net::{Ipv4Addr, SocketAddrV4, TcpStream, UdpSocket},
     time::{Duration, Instant},
 };
 #[cfg(target_os = "linux")]
@@ -78,89 +75,148 @@ impl DirectNodeLatencyProber {
         }
         Ok(sock)
     }
-    fn resolve(&self, host: &str, deadline: Instant) -> io::Result<Ipv4Addr> {
-        if let Ok(addr) = host.parse() {
-            return Ok(addr);
-        }
-        let name = Name::from_str(host).map_err(io::Error::other)?;
-        let mut msg = Message::new();
-        msg.set_id(rand::random())
-            .set_recursion_desired(true)
-            .add_query(Query::query(name.clone(), RecordType::A));
-        let data = msg.to_vec().map_err(io::Error::other)?;
+    fn resolve_udp(&self, host: &str, deadline: Instant) -> Option<Ipv4Addr> {
+        let (name, msg, data) = doh::build_a_query(host, rand::random()).ok()?;
         for server in [Ipv4Addr::new(223, 5, 5, 5), Ipv4Addr::new(119, 29, 29, 29)] {
-            let sock: UdpSocket = self.socket(Type::DGRAM, Protocol::UDP)?.into();
-            sock.connect(SocketAddrV4::new(server, 53))?;
-            sock.set_read_timeout(Some(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(650)),
-            ))?;
-            sock.send(&data)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let Ok(sock) = self.socket(Type::DGRAM, Protocol::UDP) else {
+                continue;
+            };
+            let sock: UdpSocket = sock.into();
+            if let Err(err) = sock.connect(SocketAddrV4::new(server, 53)) {
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    break;
+                }
+                continue;
+            }
+            let _ = sock.set_read_timeout(Some(remaining.min(Duration::from_millis(650))));
+            if let Err(err) = sock.send(&data) {
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    break;
+                }
+                continue;
+            }
             let mut buf = [0u8; 4096];
-            let Ok(n) = sock.recv(&mut buf) else { continue };
+            let Ok(n) = sock.recv(&mut buf) else {
+                continue;
+            };
             let Ok(reply) = Message::from_vec(&buf[..n]) else {
                 continue;
             };
-            if reply.id() != msg.id()
-                || reply.message_type() != MessageType::Response
-                || reply.queries() != msg.queries()
-            {
+            if let Some(ip) = doh::extract_a_record(&msg, &reply, &name) {
+                return Some(ip);
+            }
+        }
+        None
+    }
+    fn resolve_doh(&self, host: &str, deadline: Instant) -> Option<Ipv4Addr> {
+        for server in doh::DOH_SERVERS {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let budget = remaining.min(Duration::from_millis(1200));
+            let Ok(sock) = self.socket(Type::STREAM, Protocol::TCP) else {
+                continue;
+            };
+            if let Err(err) = sock.connect_timeout(&SocketAddrV4::new(server, 443).into(), budget) {
+                aurelix_shared::diag_warn!("probe", "DoH connect to {server}:443 failed: {err}");
                 continue;
             }
-            let mut target = name.clone();
-            for _ in 0..8 {
-                let records = reply.answers().iter().filter(|r| r.name() == &target);
-                if let Some(ip) = records.clone().find_map(|r| match r.data() {
-                    Some(RData::A(a)) => Some(a.0),
-                    _ => None,
-                }) {
-                    return Ok(ip);
-                }
-                if let Some(next) = records
-                    .filter_map(|r| match r.data() {
-                        Some(RData::CNAME(c)) => Some(c.0.clone()),
-                        _ => None,
-                    })
-                    .next()
-                {
-                    target = next
-                } else {
-                    break;
+            let stream: TcpStream = sock.into();
+            let io_timeout = deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(1200));
+            if io_timeout.is_zero() {
+                break;
+            }
+            let _ = stream.set_read_timeout(Some(io_timeout));
+            let _ = stream.set_write_timeout(Some(io_timeout));
+            match doh::query_a_over_stream(stream, server, host) {
+                Ok(ip) => return Some(ip),
+                Err(err) => {
+                    aurelix_shared::diag_warn!("probe", "DoH query via {server}:443 failed: {err}");
                 }
             }
         }
+        None
+    }
+    fn resolve(&self, host: &str, deadline: Instant, prefer_doh: bool) -> io::Result<Ipv4Addr> {
+        if let Ok(addr) = host.parse() {
+            return Ok(addr);
+        }
+        if let Some(cached) = doh::cache_get(host) {
+            return Ok(cached);
+        }
+        if !prefer_doh {
+            if let Some(ip) = self.resolve_udp(host, deadline) {
+                doh::cache_put(host, ip);
+                return Ok(ip);
+            }
+        }
+        if let Some(ip) = self.resolve_doh(host, deadline) {
+            doh::cache_put(host, ip);
+            return Ok(ip);
+        }
         Err(io::ErrorKind::HostUnreachable.into())
+    }
+    fn tcp_probe_ip(&self, ip: Ipv4Addr, port: u16, deadline: Instant) -> io::Result<Duration> {
+        let sock = self.socket(Type::STREAM, Protocol::TCP)?;
+        let start = Instant::now();
+        let timeout = deadline
+            .checked_duration_since(start)
+            .filter(|d| !d.is_zero())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        sock.connect_timeout(&SocketAddrV4::new(ip, port).into(), timeout)
+            .map_err(|e| io::Error::new(e.kind(), format!("TCP probe failed: {e}")))?;
+        Ok(start.elapsed())
     }
     pub fn tcp_rtt(&self, host: &str, port: u16) -> io::Result<Duration> {
         self.probe(host, port, "tcp")
     }
     pub fn probe(&self, host: &str, port: u16, protocol: &str) -> io::Result<Duration> {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let ip = self.resolve(host, deadline).map_err(|e| {
+        self.probe_with_options(host, port, protocol, false)
+    }
+    pub fn probe_with_options(
+        &self,
+        host: &str,
+        port: u16,
+        protocol: &str,
+        prefer_doh: bool,
+    ) -> io::Result<Duration> {
+        let dns_deadline = Instant::now() + Duration::from_secs(2);
+        let ip = self.resolve(host, dns_deadline, prefer_doh).map_err(|e| {
             io::Error::new(e.kind(), format!("direct DNS resolve failed: {e}"))
         })?;
-        if ip.octets()[0] == 198 && matches!(ip.octets()[1], 18 | 19) {
+        if doh::is_fake_ip(ip) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("resolved fake-ip {ip}"),
             ));
         }
+        let probe_deadline = Instant::now() + Duration::from_secs(3);
         if matches!(protocol, "hysteria2" | "hy2" | "tuic") {
-            let socket: UdpSocket = self.socket(Type::DGRAM, Protocol::UDP)?.into();
-            socket.connect(SocketAddrV4::new(ip, port))?;
-            return crate::quic_probe::rtt(socket, deadline).map_err(|e| {
-                io::Error::new(e.kind(), format!("QUIC probe failed: {e}"))
+            let quic_result = self
+                .socket(Type::DGRAM, Protocol::UDP)
+                .and_then(|sock| {
+                    let socket: UdpSocket = sock.into();
+                    socket.connect(SocketAddrV4::new(ip, port))?;
+                    crate::quic_probe::rtt(socket, probe_deadline)
+                });
+            if let Ok(rtt) = quic_result {
+                return Ok(rtt);
+            }
+            // Graceful fallback if a QUIC server drops Version Negotiation datagrams.
+            let fallback_deadline = Instant::now() + Duration::from_secs(2);
+            return self.tcp_probe_ip(ip, port, fallback_deadline).map_err(|_| {
+                let err = quic_result.unwrap_err();
+                io::Error::new(err.kind(), format!("QUIC probe failed: {err}"))
             });
         }
-        let sock = self.socket(Type::STREAM, Protocol::TCP)?;
-        let start = Instant::now();
-        sock.connect_timeout(
-            &SocketAddrV4::new(ip, port).into(),
-            deadline.saturating_duration_since(start),
-        )
-        .map_err(|e| io::Error::new(e.kind(), format!("TCP probe failed: {e}")))?;
-        Ok(start.elapsed())
+        self.tcp_probe_ip(ip, port, probe_deadline)
     }
 }
 

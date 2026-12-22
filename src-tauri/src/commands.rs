@@ -137,7 +137,7 @@ pub async fn probe(
     controller: State<'_, AppController>,
     node: String,
 ) -> Result<u64, AppNotice> {
-    let target = {
+    let (target, prefer_doh) = {
         let runtime = controller.runtime.lock().await;
         let id = runtime
             .state
@@ -146,11 +146,12 @@ pub async fn probe(
             .ok_or(AppNotice::NoActivePlan)?;
         let profile = runtime.profile(id)?;
         let parsed = MihomoYAMLProxyParser::parse(&profile.yaml)?;
-        parsed
+        let node = parsed
             .proxies
             .into_iter()
             .find(|p| p.name == node)
-            .ok_or(AppNotice::InvalidConfigYAML)?
+            .ok_or(AppNotice::InvalidConfigYAML)?;
+        (node, cfg!(windows) && runtime.state.tun)
     };
 
     let _permit = controller
@@ -163,7 +164,7 @@ pub async fn probe(
         let prober = DirectNodeLatencyProber::discover().map_err(|e| {
             std::io::Error::new(e.kind(), format!("physical interface discovery failed: {e}"))
         })?;
-        prober.probe(&target.server, target.port, &target.protocol)
+        prober.probe_with_options(&target.server, target.port, &target.protocol, prefer_doh)
     })
     .await
     .map_err(|e| {

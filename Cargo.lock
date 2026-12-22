@@ -2583,6 +2583,8 @@ dependencies = [
  "hyper-util",
  "libc",
  "rand 0.8.8",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -2591,6 +2593,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "webpki-roots",
  "windows-sys 0.61.2",
 ]
 

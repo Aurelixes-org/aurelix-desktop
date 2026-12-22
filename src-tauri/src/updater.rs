@@ -1,9 +1,13 @@
 use crate::controller::AppController;
 use aurelix_shared::{diag_error, diag_info, AppNotice};
+#[cfg(target_os = "linux")]
 use std::{io::Write, path::Path, process::Command};
-use tauri::{utils::config::BundleType, utils::platform::bundle_type, AppHandle, Emitter, Manager};
+use tauri::{utils::config::BundleType, utils::platform::bundle_type, AppHandle, Emitter};
+#[cfg(target_os = "linux")]
+use tauri::Manager;
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
+#[cfg(target_os = "linux")]
 const INSTALLER_DIR_PREFIX: &str = "Aurelix-update-";
 #[cfg(target_os = "linux")]
 const DEB_UPDATE_MARKER: &str = ".aurelix-deb-version";
@@ -151,8 +155,6 @@ pub async fn install(app: &AppHandle, controller: &AppController) -> Result<(), 
         Package::Deb | Package::Rpm => {
             handoff(app, controller, package, &update.version, &bytes).await
         }
-        #[cfg(windows)]
-        Package::Msi => handoff(app, controller, package, &update.version, &bytes).await,
         _ => {
             stop_connection(app, controller).await?;
             update
@@ -173,6 +175,7 @@ async fn stop_connection(app: &AppHandle, controller: &AppController) -> Result<
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 async fn handoff(
     app: &AppHandle,
     controller: &AppController,
@@ -180,14 +183,10 @@ async fn handoff(
     version: &str,
     bytes: &[u8],
 ) -> Result<(), AppNotice> {
-    #[cfg(target_os = "linux")]
     let directory = installer_downloads(app);
-    #[cfg(windows)]
-    let directory = app.path().app_cache_dir();
     let directory = directory.map_err(|error| update_error("resolve installer storage", error))?;
     let staged = (|| -> std::io::Result<_> {
         std::fs::create_dir_all(&directory)?;
-        #[cfg(target_os = "linux")]
         let directory = directory.canonicalize()?;
         let folder = tempfile::Builder::new()
             .prefix(INSTALLER_DIR_PREFIX)
@@ -198,7 +197,6 @@ async fn handoff(
         let mut file = std::fs::File::create_new(&path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        #[cfg(target_os = "linux")]
         if matches!(package, Package::Deb) {
             std::fs::write(folder.path().join(DEB_UPDATE_MARKER), version)?;
         }
@@ -340,19 +338,6 @@ fn cleanup_deb_updates(downloads: &Path, installed: &tauri::PackageInfo) -> std:
         }
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn system_installer(_package: Package, path: &Path) -> Option<Command> {
-    let executable = std::path::PathBuf::from(std::env::var_os("SystemRoot")?)
-        .join("System32")
-        .join("msiexec.exe");
-    if !executable.is_file() {
-        return None;
-    }
-    let mut installer = Command::new(executable);
-    installer.arg("/i").arg(path).arg("/qb");
-    Some(installer)
 }
 
 fn update_error(context: &str, error: impl std::fmt::Display) -> AppNotice {

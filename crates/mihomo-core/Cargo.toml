@@ -19,6 +19,9 @@ sysinfo = "0.33"
 socket2 = { version="0.6", features=["all"] }
 hickory-proto = {version="0.24",default-features=false}
 rand = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+webpki-roots = "1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 [target.'cfg(windows)'.dependencies]

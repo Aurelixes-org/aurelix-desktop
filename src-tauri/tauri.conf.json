@@ -61,7 +61,7 @@
       "endpoints": [
         "https://releases.aurelixes.com/desktop/latest.json"
       ],
-      "windows": { "installMode": "basicUi" }
+      "windows": { "installMode": "passive" }
     }
   }
 }

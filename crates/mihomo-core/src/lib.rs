@@ -214,6 +214,8 @@ pub mod process;
 pub mod unix_controller;
 
 #[cfg(any(windows, target_os = "linux", test))]
+mod doh;
+#[cfg(any(windows, target_os = "linux", test))]
 mod quic_probe;
 
 #[cfg(windows)]
