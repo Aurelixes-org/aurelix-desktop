@@ -160,7 +160,9 @@ pub async fn probe(
         .map_err(|_| AppNotice::KernelNotReady)?;
 
     let duration = tokio::task::spawn_blocking(move || {
-        let prober = DirectNodeLatencyProber::discover()?;
+        let prober = DirectNodeLatencyProber::discover().map_err(|e| {
+            std::io::Error::new(e.kind(), format!("physical interface discovery failed: {e}"))
+        })?;
         prober.probe(&target.server, target.port, &target.protocol)
     })
     .await

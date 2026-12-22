@@ -137,42 +137,48 @@ impl DirectNodeLatencyProber {
     }
     pub fn probe(&self, host: &str, port: u16, protocol: &str) -> io::Result<Duration> {
         let deadline = Instant::now() + Duration::from_secs(3);
-        let ip = self.resolve(host, deadline)?;
+        let ip = self.resolve(host, deadline).map_err(|e| {
+            io::Error::new(e.kind(), format!("direct DNS resolve failed: {e}"))
+        })?;
         if ip.octets()[0] == 198 && matches!(ip.octets()[1], 18 | 19) {
-            return Err(io::ErrorKind::InvalidData.into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("resolved fake-ip {ip}"),
+            ));
         }
         if matches!(protocol, "hysteria2" | "hy2" | "tuic") {
             let socket: UdpSocket = self.socket(Type::DGRAM, Protocol::UDP)?.into();
             socket.connect(SocketAddrV4::new(ip, port))?;
-            return crate::quic_probe::rtt(socket, deadline);
+            return crate::quic_probe::rtt(socket, deadline).map_err(|e| {
+                io::Error::new(e.kind(), format!("QUIC probe failed: {e}"))
+            });
         }
         let sock = self.socket(Type::STREAM, Protocol::TCP)?;
         let start = Instant::now();
         sock.connect_timeout(
             &SocketAddrV4::new(ip, port).into(),
             deadline.saturating_duration_since(start),
-        )?;
+        )
+        .map_err(|e| io::Error::new(e.kind(), format!("TCP probe failed: {e}")))?;
         Ok(start.elapsed())
     }
 }
 
 #[cfg(windows)]
 fn discover_windows_physical_interface() -> io::Result<std::num::NonZeroU32> {
-    use std::collections::HashSet;
+    use crate::windows_interface::{
+        select_best_windows_interface, utf16_cstr, WindowsDefaultRoute, WindowsInterfaceCandidate,
+    };
     use std::ptr;
     use windows_sys::Win32::NetworkManagement::{
         IpHelper::{
             FreeMibTable, GetIfTable2, GetIpForwardTable2, GetIpInterfaceEntry,
-            InitializeIpInterfaceEntry, MIB_IF_TABLE2, MIB_IF_TYPE_LOOPBACK,
+            InitializeIpInterfaceEntry, MIB_IF_ROW2, MIB_IF_TABLE2, MIB_IPFORWARD_ROW2,
             MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW,
         },
         Ndis::IfOperStatusUp,
     };
     use windows_sys::Win32::Networking::WinSock::AF_INET;
-
-    const IF_TYPE_TUNNEL: u32 = 131;
-    const FLAG_HARDWARE_INTERFACE: u8 = 0x01;
-    const FLAG_FILTER_INTERFACE: u8 = 0x02;
 
     struct MibTableGuard<T>(*mut T);
     impl<T> Drop for MibTableGuard<T> {
@@ -190,29 +196,24 @@ fn discover_windows_physical_interface() -> io::Result<std::num::NonZeroU32> {
     }
     let _if_guard = MibTableGuard(if_table_ptr);
 
-    let mut physical_indices = HashSet::new();
     let if_count = unsafe { (*if_table_ptr).NumEntries as usize };
     let if_rows = unsafe {
-        std::slice::from_raw_parts(ptr::addr_of!((*if_table_ptr).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(), if_count)
+        std::slice::from_raw_parts(
+            ptr::addr_of!((*if_table_ptr).Table).cast::<MIB_IF_ROW2>(),
+            if_count,
+        )
     };
-    for row in if_rows {
-        let flags = row.InterfaceAndOperStatusFlags._bitfield;
-        let is_hardware = (flags & FLAG_HARDWARE_INTERFACE) != 0;
-        let is_filter = (flags & FLAG_FILTER_INTERFACE) != 0;
-        if row.OperStatus == IfOperStatusUp
-            && is_hardware
-            && !is_filter
-            && row.Type != MIB_IF_TYPE_LOOPBACK
-            && row.Type != IF_TYPE_TUNNEL
-            && row.InterfaceIndex != 0
-        {
-            physical_indices.insert(row.InterfaceIndex);
-        }
-    }
-
-    if physical_indices.is_empty() {
-        return Err(io::ErrorKind::NetworkUnreachable.into());
-    }
+    let interfaces: Vec<WindowsInterfaceCandidate> = if_rows
+        .iter()
+        .map(|row| WindowsInterfaceCandidate {
+            index: row.InterfaceIndex,
+            oper_up: row.OperStatus == IfOperStatusUp,
+            if_type: row.Type,
+            flags: row.InterfaceAndOperStatusFlags._bitfield,
+            alias: utf16_cstr(&row.Alias),
+            description: utf16_cstr(&row.Description),
+        })
+        .collect();
 
     let mut route_table_ptr: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
     let status = unsafe { GetIpForwardTable2(AF_INET, &mut route_table_ptr) };
@@ -223,21 +224,21 @@ fn discover_windows_physical_interface() -> io::Result<std::num::NonZeroU32> {
 
     let route_count = unsafe { (*route_table_ptr).NumEntries as usize };
     let route_rows = unsafe {
-        std::slice::from_raw_parts(ptr::addr_of!((*route_table_ptr).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2>(), route_count)
+        std::slice::from_raw_parts(
+            ptr::addr_of!((*route_table_ptr).Table).cast::<MIB_IPFORWARD_ROW2>(),
+            route_count,
+        )
     };
 
-    let mut best: Option<(u32, std::num::NonZeroU32)> = None;
+    let mut default_routes = Vec::new();
     for route in route_rows {
         if route.DestinationPrefix.PrefixLength != 0 {
             continue;
         }
         let dest_addr = unsafe { route.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr };
-        if dest_addr != 0 || !physical_indices.contains(&route.InterfaceIndex) {
+        if dest_addr != 0 {
             continue;
         }
-        let Some(index) = std::num::NonZeroU32::new(route.InterfaceIndex) else {
-            continue;
-        };
 
         let mut iface_row = MIB_IPINTERFACE_ROW::default();
         unsafe { InitializeIpInterfaceEntry(&mut iface_row) };
@@ -248,12 +249,33 @@ fn discover_windows_physical_interface() -> io::Result<std::num::NonZeroU32> {
         } else {
             0
         };
-        let total_metric = route.Metric.saturating_add(iface_metric);
-        if best.is_none_or(|(best_metric, _)| total_metric < best_metric) {
-            best = Some((total_metric, index));
-        }
+        default_routes.push(WindowsDefaultRoute {
+            interface_index: route.InterfaceIndex,
+            total_metric: route.Metric.saturating_add(iface_metric),
+        });
     }
 
-    best.map(|(_, index)| index)
-        .ok_or_else(|| io::ErrorKind::NetworkUnreachable.into())
+    match select_best_windows_interface(&interfaces, &default_routes) {
+        Some(selected) => {
+            aurelix_shared::diag_info!(
+                "probe",
+                "selected Windows physical interface index={} tier={} type={} flags=0x{:02x} metric={}",
+                selected.index.get(),
+                selected.tier,
+                selected.if_type,
+                selected.flags,
+                selected.total_metric
+            );
+            Ok(selected.index)
+        }
+        None => {
+            aurelix_shared::diag_warn!(
+                "probe",
+                "no eligible Windows physical interface found (interfaces={}, default_routes={})",
+                interfaces.len(),
+                default_routes.len()
+            );
+            Err(io::ErrorKind::NetworkUnreachable.into())
+        }
+    }
 }
