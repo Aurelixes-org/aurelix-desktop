@@ -29,6 +29,8 @@ Injected via build-time environment variables (`.env` / CI secrets), never expos
 | `AURELIX_PRICING_URL` | `https://portal.aurelixes.com/pricing` | Overview "Purchase Plan" & "Buy Traffic Pack" external links |
 | `AURELIX_UPDATE_FEED_URL` | `https://releases.aurelixes.com/desktop/latest.json` | Tauri Updater manifest endpoint |
 
+Use the corresponding `VITE_AURELIX_API_BASE_URL`, `VITE_AURELIX_REGISTER_URL`, and `VITE_AURELIX_PRICING_URL` names for frontend build-time overrides where the frontend consumes those values directly.
+
 ---
 
 ## 3. Control Client API Surface (`/v1/client/*`)

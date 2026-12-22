@@ -70,6 +70,7 @@ aurelix-desktop/
 ## 2. Mihomo Control Plane (`crates/mihomo-core`)
 
 - **Kernel**: Official unmodified **Mihomo `v1.19.35`**. Never fork or patch Mihomo.
+- Bundle it as `aurelix-core-<target-triple>[.exe]` alongside `aurelix-helper-<target-triple>[.exe]`. The app identifier is `link.aurelixes.desktop`, and the privileged helper identifiers are `aurelix-helper` and `link.aurelixes.desktop.helper`.
 - **Transport (Zero Local TCP Port Conflicts)**:
   - **Linux**: `external-controller-unix` over Unix Domain Socket:
     - User mode: `/run/user/<uid>/aurelix/aurelix-core.sock`
@@ -117,6 +118,7 @@ aurelix-desktop/
    - On startup, if `proxy_snapshot.json` exists from a previous crash / `SIGKILL`, check whether the current OS proxy still points to Aurelix's `127.0.0.1:<port>`.
    - If YES → restore the snapshot, delete `proxy_snapshot.json`, emit `recoveredStaleProxyOnLaunch = true` (5s auto-dismiss info banner).
    - If NO (the user manually changed proxy settings while Aurelix was dead) → do NOT clobber their settings; simply remove the stale snapshot.
+5. **Disable and Exit**: Restore the System Proxy snapshot on disable and on actual application exit, including `SIGTERM`, `SIGINT`, and Windows `CTRL_CLOSE_EVENT`. Apply exit cleanup when a close or exit request terminates the app. Hiding the window to the tray keeps the session running.
 
 ---
 

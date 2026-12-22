@@ -12,7 +12,7 @@
      `{API_BASE_URL}/v1/client/auth/oauth/authorize?provider={google|github}&redirect_uri=aurelix://auth/callback&state={state}&code_challenge={codeChallenge}&code_challenge_method=S256`
   3. Capture deep link `aurelix://auth/callback?code=...&state=...` via `tauri-plugin-deep-link` + `tauri-plugin-single-instance`.
   4. Verify `state` matches exactly (otherwise emit `AppNotice::OAuthSecurityFailed`).
-  5. Exchange `code` + `codeVerifier` + `deviceMetadata` via `POST /v1/client/auth/oauth/exchange`.
+  5. Exchange the short-lived, single-use `code` with `codeVerifier` and `deviceMetadata` via `POST /v1/client/auth/oauth/exchange`.
 - **Refresh Token Rotation**:
   - Refresh tokens are single-use. Serialize concurrent refresh attempts behind an async `Mutex` so two parallel requests never double-spend the same refresh token.
   - On `TOKEN_REUSE_DETECTED`, immediately stop proxy/TUN, purge keyring, sign out, and emit `AppNotice::TokenReuseDetected`.

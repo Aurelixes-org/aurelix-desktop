@@ -8,6 +8,7 @@ This document is the pixel-level, interaction-level 1:1 specification of **Aurel
 
 - **Canonical CSS Tokens**: Directly reuse `/Users/danielssun/Projects/aurelix/apps/web/src/styles/portal/tokens.css` (copy/import into `src/styles/vantage-tokens.css`).
 - **Appearance Modes**: `Dark` (default) / `System` / `Light`, applied cleanly via `data-theme="dark" | "light"` on `<html>` + synced with Tauri native window theme (`setTheme`).
+- **Visual Style**: Use restrained, high-contrast surfaces with chromatic-lime accents and flat panels. Avoid glossy gradients and heavy drop shadows.
 - **Core Dark Tokens**:
   - Canvas / Main Detail Backdrop: `#000000` (`--paper`) / `#050506` (`--ac-canvas`)
   - Sidebar Backdrop: `#000000` (`--paper`)
@@ -22,7 +23,7 @@ This document is the pixel-level, interaction-level 1:1 specification of **Aurel
     - Info / Download Speed: `#64B5FF` on `#001B33`
 - **Light Mode Parity**: Crisp `#FAFAFA` / `#FFFFFF` surfaces, `#E5E7EB` hairlines, `#111827` primary ink, `#4B5563` secondary ink, darkened accessible lime accent text (`#3F6212`) on light surfaces while keeping `#C2EF74` pill fills with `#1C3012` text.
 - **Shared Component Primitives**:
-  - **Vantage Panel**: `border-radius: 12px`, `1px solid var(--rule)`, padding `16–18px`, subtle flat surface (no heavy drop shadows).
+  - **Vantage Panel**: Default `border-radius: 12px` within the `10–14px` panel range, `1px solid var(--rule)`, padding `16–18px`, and a flat surface.
   - **Primary CTA Button**: Pill (`border-radius: 9999px`), height `34–36px`, `#C2EF74` fill + `#1C3012` semibold text.
   - **Secondary Button**: Pill, `#161616` surface + `1px solid #3A3A3A` + `#EDEDED` text (compact variant height `28–30px`).
   - **Danger Button**: Pill, `#2D0C10` fill + `1px solid rgba(255,133,141,0.35)` + `#FF858D` text.
