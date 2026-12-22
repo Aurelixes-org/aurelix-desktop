@@ -15,4 +15,15 @@ Apply the [repository authorization rules](../../../AGENTS.md#authorization). Tr
 | Stash | Save, apply, pop, or drop only the requested worktree changes or stash entries. |
 
 Check the branch, worktree, index, and the relevant refs before acting. Preserve unrelated changes and confirm the resulting commit, ref, or stash state afterward. Before committing generated contract changes, run `./scripts/sync-contracts.sh --check`.
+
 Never waiting for the results of the version release.
+
+# Release Branch Policy
+
+- The `main` branch is the single source of truth for all releases.
+- Never commit code directly to the `release` branch.
+- All code changes must be integrated into `main` before release.
+- The `release` branch must only be updated by promoting commits from `main`.
+- Always use `git push origin main:release` to promote code for release.
+- Never force-push to `release` without explicit authorization.
+- If the promotion fails due to branch divergence, stop and report the issue. Do not automatically merge, rebase, or overwrite the `release` branch.
