@@ -75,7 +75,7 @@ All release artifacts are hosted on **Cloudflare R2** (not Cloudflare Pages, whi
   - Updater manifest: `https://releases.aurelixes.com/desktop/latest.json`
   - Versioned installers: `https://releases.aurelixes.com/desktop/v<version>/<filename>`
 - **Manifest publication**: Upload all versioned installers and signatures first, then replace `desktop/latest.json` with one object upload. Every updater URL points directly to the R2 public endpoint.
-- **Retention**: `scripts/publish-release-r2.mjs --keep 10` lists all `desktop/v*/` folders, sorts by SemVer descending, keeps the **latest 10 versions**, and deletes all objects belonging to older versions.
+- **Retention**: `scripts/publish-release-r2.mjs --keep 7` lists all `desktop/v*/` folders, sorts by SemVer descending, keeps the **latest 7 versions**, and deletes all objects belonging to older versions.
 - **GitHub Release**: Published in parallel with tag `v<version>` pointing to the `release` branch commit.
 
 ---

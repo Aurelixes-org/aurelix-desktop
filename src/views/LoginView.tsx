@@ -1,13 +1,14 @@
-import {BrandMark,Spinner, Upgrade} from "../components/common";
-import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { catalog } from "../i18n/catalog";
-import { useLocale, usePreferences } from "../stores/preferences";
+import { BrandMark, Spinner, Upgrade } from '../components/common';
+import { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { catalog } from '../i18n/catalog';
+import { useLocale, usePreferences } from '../stores/preferences';
+
 function Horizon() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
-    const ctx = canvas?.getContext("2d");
+    const ctx = canvas?.getContext('2d');
     if (!ctx || !canvas) return;
     let frame = 0;
     const render = (time: number) => {
@@ -25,13 +26,13 @@ function Horizon() {
         0,
         w * 0.5,
         y,
-        w * 0.69,
+        w * 0.69
       );
-      grad.addColorStop(0, "rgba(194,239,116,.16)");
-      grad.addColorStop(1, "rgba(194,239,116,0)");
+      grad.addColorStop(0, 'rgba(194,239,116,.16)');
+      grad.addColorStop(1, 'rgba(194,239,116,0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(194,239,116,.19)";
+      ctx.strokeStyle = 'rgba(194,239,116,.19)';
       ctx.beginPath();
       ctx.ellipse(
         w * 0.5,
@@ -40,10 +41,10 @@ function Horizon() {
         h * 0.61,
         0,
         Math.PI,
-        Math.PI * 2,
+        Math.PI * 2
       );
       ctx.stroke();
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
         frame = requestAnimationFrame(render);
     };
     render(0);
@@ -69,14 +70,15 @@ export function LoginView({
       <Horizon />
       <button
         className="language"
-        onClick={() => setLanguage(locale === "en" ? "zh-Hans" : "en")}
+        onClick={() => setLanguage(locale === 'en' ? 'zh-Hans' : 'en')}
       >
         {t.languageToggleShort}
       </button>
       <section className="card">
         <BrandMark size={28} badge />
         <h1>{t.loginWelcomeTitle}</h1>
-        <p>{t.loginSubtitle}</p><Upgrade/>
+        <p>{t.loginSubtitle}</p>
+        <Upgrade />
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -84,9 +86,9 @@ export function LoginView({
             const data = new FormData(e.currentTarget);
             setBusy(true);
             try {
-              await invoke("password_login", {
-                email: data.get("email"),
-                password: data.get("password"),
+              await invoke('password_login', {
+                email: data.get('email'),
+                password: data.get('password'),
               });
               await refresh();
             } catch (err) {
@@ -123,29 +125,34 @@ export function LoginView({
         </form>
         <div className="divider">{t.loginOrDivider}</div>
         <div className="providers">
-          {(["google", "github"] as const).map((provider) => (
+          {(['google', 'github'] as const).map((provider) => (
             <button
               key={provider}
-              onClick={() => invoke("oauth", { provider }).catch(report)}
+              onClick={() => invoke('oauth', { provider }).catch(report)}
             >
-              {provider === "google"
+              {provider === 'google'
                 ? t.loginContinueGoogle
                 : t.loginContinueGitHub}
             </button>
           ))}
         </div>
         <p>
-          {t.loginNoAccountPrompt}{" "}
+          {t.loginNoAccountPrompt}
+          {' '}
           <button
             className="link"
-            onClick={() => invoke("portal", { pricing: false }).catch(report)}
+            onClick={() => invoke('portal', { pricing: false }).catch(report)}
           >
             {t.loginRegisterAction}
           </button>
         </p>
         {hwid && (
           <small>
-            {t.loginFooterDevicePrefix} · {hwid.slice(0, 12)}
+            {t.loginFooterDevicePrefix}
+            {' '}
+            ·
+            {' '}
+            {hwid.slice(0, 12)}
           </small>
         )}
       </section>

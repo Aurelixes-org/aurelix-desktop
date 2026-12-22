@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
-import { Check, Copy, LogOut, RefreshCw } from "lucide-react";
-import { Page, Panel, Segment, Spinner, Toggle, useAction } from "../components/common";
-import { fmt, useCopy } from "../i18n/format";
+import { useEffect, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
+import { Check, Copy, LogOut, RefreshCw } from 'lucide-react';
+import { Page, Panel, Segment, Spinner, Toggle, useAction } from '../components/common';
+import { fmt, useCopy } from '../i18n/format';
 import {
   clearSession,
   command,
@@ -12,8 +12,8 @@ import {
   useAccount,
   useApp,
   type UpdateInfo,
-} from "../stores/desktop";
-import { usePreferences } from "../stores/preferences";
+} from '../stores/desktop';
+import { usePreferences } from '../stores/preferences';
 
 export function SettingsView() {
   const { t } = useCopy();
@@ -37,9 +37,9 @@ export function SettingsView() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    void command<boolean>("autostart")
+    void command<boolean>('autostart')
       .then((enabled) => setAutostart(Boolean(enabled)))
-      .catch((err) => diagWarn("settings", "autostart status check failed", err));
+      .catch((err) => diagWarn('settings', 'autostart status check failed', err));
   }, []);
 
   useEffect(() => {
@@ -51,7 +51,7 @@ export function SettingsView() {
   async function applyPort() {
     const parsed = Number(portInput.trim());
     if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
-      report({ kind: "invalidPortRange" });
+      report({ kind: 'invalidPortRange' });
       return;
     }
     await preferences({ port: parsed });
@@ -59,42 +59,42 @@ export function SettingsView() {
 
   async function toggleAutostart() {
     const next = !autostart;
-    const applied = await command<boolean>("autostart", { enabled: next });
+    const applied = await command<boolean>('autostart', { enabled: next });
     setAutostart(Boolean(applied));
   }
 
   async function toggleTun() {
     const enabled = !(desktop?.running ? desktop.tun : desktop?.preferredTun);
     if (enabled && !desktop?.helperInstalled) {
-      await command("helper_install", { install: true });
+      await command('helper_install', { install: true });
     }
     await preferences({ tun: enabled });
   }
 
   async function handleSignOut() {
-    await command("sign_out");
+    await command('sign_out');
     clearSession();
   }
 
   async function handleCheckUpdates() {
-    const res = await command<UpdateInfo | null>("check_update");
+    const res = await command<UpdateInfo | null>('check_update');
     if (res?.available) {
       useApp.setState({
         availableUpdate: res,
         updateProgress: null,
       });
     } else {
-      report({ kind: "upToDate" });
+      report({ kind: 'upToDate' });
     }
   }
 
   const busy = Boolean(desktop?.busy || action.busy);
   const tunChecked = Boolean(
-    desktop?.running ? desktop.tun : desktop?.preferredTun,
+    desktop?.running ? desktop.tun : desktop?.preferredTun
   );
   const deviceMeta = [device?.deviceName, device?.arch, device?.osVersion]
     .filter(Boolean)
-    .join(" · ");
+    .join(' · ');
 
   return (
     <Page title="navSettings" className="settings-page">
@@ -110,9 +110,9 @@ export function SettingsView() {
             label={t.settingsLanguageTitle}
             value={language}
             items={[
-              ["system", t.languageSystem],
-              ["zh-Hans", t.languageZh],
-              ["en", t.languageEn],
+              ['system', t.languageSystem],
+              ['zh-Hans', t.languageZh],
+              ['en', t.languageEn],
             ]}
             change={setLanguage}
           />
@@ -127,9 +127,9 @@ export function SettingsView() {
             label={t.settingsAppearanceTitle}
             value={theme}
             items={[
-              ["system", t.appearanceSystem],
-              ["dark", t.appearanceDark],
-              ["light", t.appearanceLight],
+              ['system', t.appearanceSystem],
+              ['dark', t.appearanceDark],
+              ['light', t.appearanceLight],
             ]}
             change={setTheme}
           />
@@ -160,7 +160,7 @@ export function SettingsView() {
               value={portInput}
               onChange={(e) => setPortInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void action.run(applyPort);
+                if (e.key === 'Enter') void action.run(applyPort);
               }}
             />
             <button
@@ -184,9 +184,7 @@ export function SettingsView() {
             disabled={busy}
             change={() =>
               void action.run(() =>
-                preferences({ allowLan: !desktop?.allowLan }),
-              )
-            }
+                preferences({ allowLan: !desktop?.allowLan }))}
           />
         </div>
 
@@ -197,11 +195,10 @@ export function SettingsView() {
           <select
             className="select-input"
             aria-label={t.settingsLogLevelTitle}
-            value={desktop?.logLevel ?? "info"}
+            value={desktop?.logLevel ?? 'info'}
             disabled={busy}
             onChange={(e) =>
-              void action.run(() => preferences({ logLevel: e.target.value }))
-            }
+              void action.run(() => preferences({ logLevel: e.target.value }))}
           >
             <option value="debug">{t.debug}</option>
             <option value="info">{t.info}</option>
@@ -222,9 +219,7 @@ export function SettingsView() {
             disabled={busy}
             change={() =>
               void action.run(() =>
-                preferences({ debugLog: !(desktop?.debugLog ?? import.meta.env.DEV) }),
-              )
-            }
+                preferences({ debugLog: !(desktop?.debugLog ?? import.meta.env.DEV) }))}
           />
         </div>
       </Panel>
@@ -251,7 +246,7 @@ export function SettingsView() {
               <strong>{t.settingsHelperDaemonFormat}</strong>
               <span
                 className={
-                  "badge " + (desktop?.helperInstalled ? "green" : "")
+                  'badge ' + (desktop?.helperInstalled ? 'green' : '')
                 }
               >
                 {desktop?.helperInstalled
@@ -263,15 +258,13 @@ export function SettingsView() {
           </div>
           <button
             type="button"
-            className={desktop?.helperInstalled ? "danger compact" : "primary compact"}
+            className={desktop?.helperInstalled ? 'danger compact' : 'primary compact'}
             disabled={busy}
             onClick={() =>
               void action.run(() =>
-                command("helper_install", {
+                command('helper_install', {
                   install: !desktop?.helperInstalled,
-                }),
-              )
-            }
+                }))}
           >
             {action.busy && <Spinner />}
             <span>
@@ -299,10 +292,9 @@ export function SettingsView() {
             onClick={() =>
               void action.run(async () => {
                 if (!device?.hwid) return;
-                await command("clipboard", { text: device.hwid });
+                await command('clipboard', { text: device.hwid });
                 setCopiedHwid(true);
-              })
-            }
+              })}
           >
             {copiedHwid ? <Check size={13} /> : <Copy size={13} />}
             <span>{copiedHwid ? t.copied : t.copy}</span>
@@ -314,7 +306,7 @@ export function SettingsView() {
             <strong>
               {fmt(
                 t.settingsSignedInAsFormat,
-                account?.user.email ?? t.notAvailable,
+                account?.user.email ?? t.notAvailable
               )}
             </strong>
           </div>
@@ -343,9 +335,7 @@ export function SettingsView() {
             disabled={busy}
             change={() =>
               void action.run(() =>
-                preferences({ autoUpdates: !desktop?.autoUpdates }),
-              )
-            }
+                preferences({ autoUpdates: !desktop?.autoUpdates }))}
           />
         </div>
 
@@ -354,7 +344,7 @@ export function SettingsView() {
             <strong className="mono">
               {fmt(
                 t.settingsVersionFormat,
-                `v${device?.appVersion ?? "0.1.0"}`,
+                `v${device?.appVersion ?? '0.1.0'}`
               )}
             </strong>
           </div>

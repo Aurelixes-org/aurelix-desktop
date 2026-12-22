@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 const DEFAULT_PUBLIC_BASE = "https://releases.aurelixes.com";
 const DEFAULT_PREFIX = "desktop";
-const DEFAULT_KEEP = 10;
+const DEFAULT_KEEP = 7;
 
 const UPLOAD_EXTENSIONS = new Set([
   ".deb",
@@ -333,13 +333,13 @@ function runSelfTest() {
   const { keptVersions, prunedVersions, keysToDelete } = selectVersionsToPrune(
     keys,
     "desktop",
-    10,
+    DEFAULT_KEEP,
   );
-  assert.equal(keptVersions.length, 10);
+  assert.equal(keptVersions.length, 7);
   assert.equal(keptVersions[0], "v0.1.11");
-  assert.equal(keptVersions[9], "v0.1.2");
-  assert.deepEqual(prunedVersions, ["v0.1.1", "v0.1.0"]);
-  assert.equal(keysToDelete.length, 4);
+  assert.equal(keptVersions[6], "v0.1.5");
+  assert.deepEqual(prunedVersions, ["v0.1.4", "v0.1.3", "v0.1.2", "v0.1.1", "v0.1.0"]);
+  assert.equal(keysToDelete.length, 10);
   assert.ok(!keysToDelete.includes("desktop/latest.json"));
 
   const manifest = buildLatestManifest({
@@ -399,7 +399,7 @@ async function main() {
   const notes = readArg("--notes") || "";
   if (!version || !artifactsDir) {
     console.error(
-      "Usage: node scripts/publish-release-r2.mjs --version v0.1.0 --artifacts-dir ./artifacts [--keep 10]",
+      "Usage: node scripts/publish-release-r2.mjs --version v0.1.0 --artifacts-dir ./artifacts [--keep 7]",
     );
     process.exit(1);
   }

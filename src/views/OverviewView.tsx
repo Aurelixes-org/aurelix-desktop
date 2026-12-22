@@ -1,122 +1,483 @@
-import {useEffect,useRef,useState} from "react";
-import {ArrowUpRight,ChevronDown,Check,Copy,Laptop,RefreshCw,Shield,Terminal,Users} from "lucide-react";
-import type {Account,DeviceList} from "../contracts/validators.js";
-import {bytes,date,fmt,useCopy} from "../i18n/format";
-import {displayNode} from "../i18n/displayNode";
-import {Dialog,Empty,Modes,Page,Panel,Rates,Segment,Spinner,StatusIcon,Toggle,Upgrade,statusLabel,useAction} from "../components/common";
-import {command,loadProxies,preferences,refresh,report,useAccount,useApp,useProxies} from "../stores/desktop";
-type Plan=Account["memberships"][number];
-type BoundDevice=DeviceList["devices"][number];
-function isActive(plan:Plan,now:number){
- const stateOk=plan.serviceState
-  ? ["active","limited","preparing"].includes(plan.serviceState)
-  : ["applied","partial","pending"].includes(plan.status);
- const expiresMs=Date.parse(plan.expiresAt);
- return stateOk&&(!Number.isFinite(expiresMs)||expiresMs>now);
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, ChevronDown, Check, Laptop, RefreshCw, Terminal, Users } from 'lucide-react';
+import type { Account, DeviceList } from '../contracts/validators.js';
+import { bytes, date, fmt, useCopy } from '../i18n/format';
+import { displayNode } from '../i18n/displayNode';
+import {
+  Dialog,
+  Empty,
+  Modes,
+  Page,
+  Panel,
+  Rates,
+  Segment,
+  Spinner,
+  StatusIcon,
+  Toggle,
+  Upgrade,
+  statusLabel,
+  useAction,
+} from '../components/common';
+import { command, loadProxies, preferences, refresh, report, useAccount, useApp, useProxies } from '../stores/desktop';
+
+type Plan = Account['memberships'][number];
+type BoundDevice = DeviceList['devices'][number];
+
+function isActive(plan: Plan, now: number) {
+  const stateOk = plan.serviceState
+    ? ['active', 'limited', 'preparing'].includes(plan.serviceState)
+    : ['applied', 'partial', 'pending'].includes(plan.status);
+  const expiresMs = Date.parse(plan.expiresAt);
+  return stateOk && (!Number.isFinite(expiresMs) || expiresMs > now);
 }
-function isVisibleInPlanList(plan:Plan,now:number){
- if(["expired","cancelled","plan-closed","user-disabled"].includes(plan.status))return false;
- if(plan.status==="quota-exhausted")return Date.parse(plan.expiresAt)>now;
- return isActive(plan,now);
+
+function isVisibleInPlanList(plan: Plan, now: number) {
+  if (['expired', 'cancelled', 'plan-closed', 'user-disabled'].includes(plan.status)) return false;
+  if (plan.status === 'quota-exhausted') return Date.parse(plan.expiresAt) > now;
+  return isActive(plan, now);
 }
-function currentPlanName(p:Plan,locale:string){return (locale==="en"&&p.planNameEn)||p.planName}
-function Hero({plans}:{plans:Plan[]}){
- const {t}=useCopy(),s=useApp(s=>s.desktop),os=useApp(s=>s.device?.osVersion),groups=useProxies(s=>s.groups);
- const action=useAction(),subAction=useAction(),copyAction=useAction(),[onboarding,setOnboarding]=useState(false),[copied,setCopied]=useState(false);
- useEffect(()=>{if(copied){const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer)}},[copied]);
- const id=plans.find(p=>p.membershipId===s?.activePlanId)?.membershipId??plans[0]?.membershipId;
- const selected=groups[0]&&(s?.selected[groups[0].name]??groups[0].proxies[0]);
- const mainBusy=!s||s.busy||action.busy;
- const toggleBusy=mainBusy||subAction.busy;
- async function connect(tun?:boolean){
-  if(!id)return command("connect",{id:null});
-  if(tun===true)await command("helper_install",{install:true});
-  if(tun!==undefined)await preferences({onboarded:true});
-  await command("connect",{id,...(tun===undefined?{}:{tun,systemProxy:true})});
- }
- const runMain=(work:()=>Promise<unknown>)=>{void action.run(work)};
- const runSub=(work:()=>Promise<unknown>)=>{void subAction.run(work)};
- return <Panel className="hero"><div className="hero-main"><StatusIcon running={s?.running??false}/><div className="grow"><div className="inline"><h2>{t[statusLabel(s,false)]}</h2><span className={"badge "+(s?.running?"green":"")}>{mainBusy?(s?.running?t.lifecycleStopping:t.lifecycleStarting):(s?.running?t.overviewOnlineBadge:t.overviewIdleBadge)}</span></div><p>{s?.mode==="direct"?t.overviewDirectModeSubtitle:selected?displayNode(selected):t.overviewNoNodeSelected}</p></div>
- <button className={s?.running?"danger":"primary"} disabled={mainBusy} onClick={()=>{
- if(id&&!s?.running&&!s?.onboarded&&!s?.helperInstalled){setOnboarding(true);return}
- runMain(()=>s?.running?command("disconnect"):connect())}}>{mainBusy&&<Spinner/>}{s?.running?t.overviewDisconnect:t.overviewConnect}</button></div>
- <div className="hero-row"><Modes/><Rates/></div><div className="hero-row"><div className="inline"><Toggle label={t.overviewSystemProxyLabel} checked={Boolean(s?.running?s.systemProxy:s?.preferredSystemProxy)} disabled={toggleBusy} change={()=>runSub(()=>preferences({systemProxy:!(s?.running?s.systemProxy:s?.preferredSystemProxy)}))}/>
- <Toggle label={t.overviewTunModeLabel} checked={Boolean(s?.running?s.tun:s?.preferredTun)} disabled={toggleBusy} change={()=>runSub(async()=>{const enabled=!(s?.running?s.tun:s?.preferredTun);if(enabled&&!s?.running&&!id)return connect();if(enabled&&!s?.helperInstalled)await command("helper_install",{install:true});await preferences({tun:enabled})})}/></div>
- <button className="compact" onClick={()=>void copyAction.run(async()=>{const p=s?.port??7890;const host="127.0.0.1:"+p;const windows=os?.toLowerCase().includes("windows");const text=windows?`$env:HTTP_PROXY="http://${host}"; $env:HTTPS_PROXY="http://${host}"; $env:ALL_PROXY="socks5://${host}"`:`export http_proxy=http://${host} https_proxy=http://${host} all_proxy=socks5://${host}`;await command("clipboard",{text});setCopied(true)})}>{copied?<Check size={14}/>:<Terminal size={14}/>}{copied?t.overviewTerminalProxyCopied:t.overviewTerminalProxyCopy}</button></div>
- {onboarding&&<Dialog title={t.tunPromptTitle} description={t.tunPromptMessage} close={()=>setOnboarding(false)}>{([false,true] as const).map(tun=><button key={String(tun)} className={tun?"primary":""} onClick={()=>{setOnboarding(false);runMain(()=>connect(tun))}}>{tun?t.tunPromptInstallAndConnect:t.tunPromptUseSystemProxy}</button>)}</Dialog>}</Panel>
+
+function currentPlanName(p: Plan, locale: string) {
+  return (locale === 'en' && p.planNameEn) || p.planName;
 }
-function AccountCard({account,plans}:{account:Account;plans:Plan[]}){
- const {t}=useCopy(),action=useAction(),devices=useAccount(s=>s.devices),device=useApp(s=>s.device);
- const visibleMembershipIds=new Set(plans.map(p=>p.membershipId));
- const boundDeviceCount=new Set(devices.filter(d=>d.membershipId!=null && visibleMembershipIds.has(d.membershipId)).map(d=>d.hwid)).size;
- return <Panel><header className="section-head"><h2>{t.accountSectionTitle}</h2><button className="compact" disabled={action.busy} onClick={()=>void action.run(refresh)}>{action.busy?<Spinner/>:<RefreshCw size={13}/>} {action.busy?t.refreshing:t.refresh}</button></header>
- <div className="inline"><strong>{account.user.email}</strong><span className={"badge "+(account.user.status==="active"?"green":"")}>{account.user.status==="active"?t.accountStatusActive:t.accountDisabledStatus}</span></div>
- <p className="mono">{t.accountUserIdPrefix} · {account.user.id}</p>
- <div className="metadata">{[[t.accountBoundDevices,boundDeviceCount],[t.accountThisDevice,device?.deviceName??t.notAvailable],[t.accountSubscriptionCredential,account.subscription?t.accountCredentialActive:t.accountCredentialNotIssued]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div></Panel>
+
+function Hero({ plans }: { plans: Plan[] }) {
+  const { t } = useCopy();
+  const s = useApp((state) => state.desktop);
+  const os = useApp((state) => state.device?.osVersion);
+  const groups = useProxies((state) => state.groups);
+  const action = useAction();
+  const subAction = useAction();
+  const copyAction = useAction();
+  const [onboarding, setOnboarding] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const id = plans.find((p) => p.membershipId === s?.activePlanId)?.membershipId ?? plans[0]?.membershipId;
+  const selected = groups[0] && (s?.selected[groups[0].name] ?? groups[0].proxies[0]);
+  const mainBusy = !s || s.busy || action.busy;
+  const toggleBusy = mainBusy || subAction.busy;
+
+  async function connect(tun?: boolean) {
+    if (!id) return command('connect', { id: null });
+    if (tun === true) await command('helper_install', { install: true });
+    if (tun !== undefined) await preferences({ onboarded: true });
+    await command('connect', { id, ...(tun === undefined ? {} : { tun, systemProxy: true }) });
+  }
+
+  const runMain = (work: () => Promise<unknown>) => {
+    void action.run(work);
+  };
+  const runSub = (work: () => Promise<unknown>) => {
+    void subAction.run(work);
+  };
+
+  const badgeText = mainBusy
+    ? (s?.running ? t.lifecycleStopping : t.lifecycleStarting)
+    : (s?.running ? t.overviewOnlineBadge : t.overviewIdleBadge);
+
+  const systemProxyChecked = Boolean(s?.running ? s.systemProxy : s?.preferredSystemProxy);
+  const tunChecked = Boolean(s?.running ? s.tun : s?.preferredTun);
+
+  return (
+    <Panel className="hero">
+      <div className="hero-main">
+        <StatusIcon running={s?.running ?? false} />
+        <div className="grow">
+          <div className="inline">
+            <h2>{t[statusLabel(s, false)]}</h2>
+            <span className={'badge ' + (s?.running ? 'green' : '')}>{badgeText}</span>
+          </div>
+          <p>{s?.mode === 'direct' ? t.overviewDirectModeSubtitle : selected ? displayNode(selected) : t.overviewNoNodeSelected}</p>
+        </div>
+        <button
+          className={s?.running ? 'danger' : 'primary'}
+          disabled={mainBusy}
+          onClick={() => {
+            if (id && !s?.running && !s?.onboarded && !s?.helperInstalled) {
+              setOnboarding(true);
+              return;
+            }
+            runMain(() => (s?.running ? command('disconnect') : connect()));
+          }}
+        >
+          {mainBusy && <Spinner />}
+          {s?.running ? t.overviewDisconnect : t.overviewConnect}
+        </button>
+      </div>
+      <div className="hero-row">
+        <Modes />
+        <Rates />
+      </div>
+      <div className="hero-row">
+        <div className="inline">
+          <Toggle
+            label={t.overviewSystemProxyLabel}
+            checked={systemProxyChecked}
+            disabled={toggleBusy}
+            change={() => runSub(() => preferences({ systemProxy: !systemProxyChecked }))}
+          />
+          <Toggle
+            label={t.overviewTunModeLabel}
+            checked={tunChecked}
+            disabled={toggleBusy}
+            change={() => runSub(async () => {
+              const enabled = !tunChecked;
+              if (enabled && !s?.running && !id) return connect();
+              if (enabled && !s?.helperInstalled) await command('helper_install', { install: true });
+              await preferences({ tun: enabled });
+            })}
+          />
+        </div>
+        <button
+          className="compact"
+          onClick={() => void copyAction.run(async () => {
+            const p = s?.port ?? 7890;
+            const host = '127.0.0.1:' + p;
+            const windows = os?.toLowerCase().includes('windows');
+            const text = windows
+              ? `$env:HTTP_PROXY="http://${host}"; $env:HTTPS_PROXY="http://${host}"; $env:ALL_PROXY="socks5://${host}"`
+              : `export http_proxy=http://${host} https_proxy=http://${host} all_proxy=socks5://${host}`;
+            await command('clipboard', { text });
+            setCopied(true);
+          })}
+        >
+          {copied ? <Check size={14} /> : <Terminal size={14} />}
+          {copied ? t.overviewTerminalProxyCopied : t.overviewTerminalProxyCopy}
+        </button>
+      </div>
+      {onboarding && (
+        <Dialog title={t.tunPromptTitle} description={t.tunPromptMessage} close={() => setOnboarding(false)}>
+          {([false, true] as const).map((tun) => (
+            <button
+              key={String(tun)}
+              className={tun ? 'primary' : ''}
+              onClick={() => {
+                setOnboarding(false);
+                runMain(() => connect(tun));
+              }}
+            >
+              {tun ? t.tunPromptInstallAndConnect : t.tunPromptUseSystemProxy}
+            </button>
+          ))}
+        </Dialog>
+      )}
+    </Panel>
+  );
 }
-function Progress({used,total,label,quotaExhausted=false}:{used:bigint;total:bigint;label:string;quotaExhausted?:boolean}){
- const percent=total>0n?Number(10000n*used/total)/100:0;
- return <progress
-  className={quotaExhausted?"danger":undefined}
-  max={100}
-  value={quotaExhausted?100:Math.max(0,Math.min(100,percent))}
-  aria-label={label}
- />;
+
+function AccountCard({ account, plans }: { account: Account; plans: Plan[] }) {
+  const { t } = useCopy();
+  const action = useAction();
+  const devices = useAccount((s) => s.devices);
+  const device = useApp((s) => s.device);
+  const visibleMembershipIds = new Set(plans.map((p) => p.membershipId));
+  const boundDeviceCount = new Set(
+    devices
+      .filter((d) => d.membershipId != null && visibleMembershipIds.has(d.membershipId))
+      .map((d) => d.hwid)
+  ).size;
+
+  const metadata = [
+    [t.accountBoundDevices, boundDeviceCount],
+    [t.accountThisDevice, device?.deviceName ?? t.notAvailable],
+    [t.accountSubscriptionCredential, account.subscription ? t.accountCredentialActive : t.accountCredentialNotIssued],
+  ] as const;
+
+  return (
+    <Panel>
+      <header className="section-head">
+        <h2>{t.accountSectionTitle}</h2>
+        <button className="compact" disabled={action.busy} onClick={() => void action.run(refresh)}>
+          {action.busy ? <Spinner /> : <RefreshCw size={13} />}
+          {' '}
+          {action.busy ? t.refreshing : t.refresh}
+        </button>
+      </header>
+      <div className="inline">
+        <strong>{account.user.email}</strong>
+        <span className={'badge ' + (account.user.status === 'active' ? 'green' : '')}>
+          {account.user.status === 'active' ? t.accountStatusActive : t.accountDisabledStatus}
+        </span>
+      </div>
+      <p className="mono">
+        {t.accountUserIdPrefix}
+        {' · '}
+        {account.user.id}
+      </p>
+      <div className="metadata">
+        {metadata.map(([k, v]) => (
+          <div key={k}>
+            <small>{k}</small>
+            <strong>{v}</strong>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
 }
-function Devices({plan}:{plan:Plan}){
- const {t,locale}=useCopy(),[open,setOpen]=useState(false),[target,setTarget]=useState<BoundDevice|null>(null),action=useAction(),devices=useAccount(s=>s.devices).filter(d=>d.membershipId===plan.membershipId);
- const count=plan.boundDeviceCount??devices.length;
- return <div className="plan-devices"><button className="expand" aria-expanded={open} onClick={()=>setOpen(!open)}><Users size={14}/>{plan.deviceLimit?fmt(t.planDevicesLimitFormat,count,plan.deviceLimit):fmt(t.planDevicesUnlimitedFormat,count)}<ChevronDown className={open?"rotated":""} size={14}/></button>
- {open&&(devices.length===0?<p>{t.planDevicesEmpty}</p>:devices.map(d=><div className="device-row" key={d.id}><Laptop size={16}/><div className="grow"><strong>{d.deviceName}</strong> {d.isCurrent&&<small className="badge green">{t.accountThisDevice}</small>}<p>{fmt(t.settingsLastSeenFormat,date(d.lastSeenAt,locale,true))}</p></div><button className="danger compact" disabled={action.busy} onClick={()=>setTarget(d)}>{t.unbindDevice}</button></div>))}
- {target&&<Dialog title={target.isCurrent?t.unbindCurrentConfirmTitle:t.removeDeviceTitle} description={target.isCurrent?t.unbindCurrentConfirmMessage:target.deviceName} close={()=>setTarget(null)}><button onClick={()=>setTarget(null)}>{t.cancel}</button><button disabled={action.busy} className="danger" onClick={()=>void action.run(async()=>{await command("unbind_device",{id:target.id});setTarget(null);await refresh()})}>{t.unbindDevice}</button></Dialog>}</div>
+
+function Progress({
+  used,
+  total,
+  label,
+  quotaExhausted = false,
+}: {
+  used: bigint;
+  total: bigint;
+  label: string;
+  quotaExhausted?: boolean;
+}) {
+  const percent = total > 0n ? Number(10000n * used / total) / 100 : 0;
+  return (
+    <progress
+      className={quotaExhausted ? 'danger' : undefined}
+      max={100}
+      value={quotaExhausted ? 100 : Math.max(0, Math.min(100, percent))}
+      aria-label={label}
+    />
+  );
 }
-function PlanCard({plan,packBalance}:{plan:Plan;packBalance:bigint}){
- const {t,locale}=useCopy(),activeId=useApp(s=>s.desktop?.activePlanId),action=useAction(),[done,setDone]=useState(false);
- useEffect(()=>{if(done){const timer=setTimeout(()=>setDone(false),1800);return()=>clearTimeout(timer)}},[done]);
- const used=BigInt(plan.usedTrafficBytes??0),total=BigInt(plan.monthlyTrafficBytes??0),synced=activeId===plan.membershipId;
- const quotaExhausted=plan.status==="quota-exhausted";
- return <article className="plan"><header className="row">
-  <div className="inline wrap">
-   <strong>{currentPlanName(plan,locale)}</strong>
-   <span className={quotaExhausted?"badge danger":"badge green"}>{quotaExhausted?t.planStateQuotaExhausted:t.planStateActive}</span>
-   {synced&&<span className="badge">{t.planSyncedBadge}</span>}
-  </div>
-  {quotaExhausted
-   ? <button disabled={action.busy} className="primary compact" onClick={()=>void action.run(()=>command("portal",{pricing:true}))}>
-      <ArrowUpRight size={13}/>{t.trafficPackBuyAction}
-     </button>
-   : <button disabled={action.busy} className="compact" onClick={()=>void action.run(async()=>{
-      await command("sync_plan",{id:plan.membershipId});
-      await loadProxies();
-      setDone(true);
-     })}>{action.busy?<Spinner/>:done?<Check size={13}/>:<RefreshCw size={13}/>}
-      {action.busy?t.planSyncing:done?t.planSyncDone:synced?t.planResyncConfig:t.planSyncAndApply}
-     </button>}
- </header>
- <p>{[plan.planType&&(plan.planType==="dedicated"?t.planTypeDedicated:t.planTypeShared),plan.subscriptionType&&(plan.subscriptionType==="subscription"?t.planSubTypeSubscription:t.planSubTypeOneTime),t.planStartPrefix+" "+date(plan.startsAt,locale),t.planExpiresPrefix+" "+date(plan.expiresAt,locale)].filter(Boolean).join(" · ")}</p>
- <div className="row sub mono"><span>{fmt(t.planUsedFormat,bytes(used,locale),total>0n?bytes(total,locale):t.unlimited)}</span>{plan.usage&&<span>↑ {bytes(plan.usage.billedUplinkBytes,locale)}　↓ {bytes(plan.usage.billedDownlinkBytes,locale)}</span>}</div><Progress label={t.planSectionTitle} used={used} total={total} quotaExhausted={quotaExhausted}/>
- {total>0n&&used>total&&<p className="warning">{fmt(packBalance>0n?t.planOverageTrafficPackFormat:t.planOverageBaseFormat,bytes(used-total,locale))}</p>}
- <Devices plan={plan}/></article>
+
+function Devices({ plan }: { plan: Plan }) {
+  const { t, locale } = useCopy();
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState<BoundDevice | null>(null);
+  const action = useAction();
+  const devices = useAccount((s) => s.devices).filter((d) => d.membershipId === plan.membershipId);
+  const count = plan.boundDeviceCount ?? devices.length;
+
+  return (
+    <div className="plan-devices">
+      <button className="expand" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Users size={14} />
+        {plan.deviceLimit
+          ? fmt(t.planDevicesLimitFormat, count, plan.deviceLimit)
+          : fmt(t.planDevicesUnlimitedFormat, count)}
+        <ChevronDown className={open ? 'rotated' : ''} size={14} />
+      </button>
+      {open && (devices.length === 0
+        ? <p>{t.planDevicesEmpty}</p>
+        : devices.map((d) => (
+            <div className="device-row" key={d.id}>
+              <Laptop size={16} />
+              <div className="grow">
+                <strong>{d.deviceName}</strong>
+                {' '}
+                {d.isCurrent && <small className="badge green">{t.accountThisDevice}</small>}
+                <p>{fmt(t.settingsLastSeenFormat, date(d.lastSeenAt, locale, true))}</p>
+              </div>
+              <button className="danger compact" disabled={action.busy} onClick={() => setTarget(d)}>
+                {t.unbindDevice}
+              </button>
+            </div>
+          )))}
+      {target && (
+        <Dialog
+          title={target.isCurrent ? t.unbindCurrentConfirmTitle : t.removeDeviceTitle}
+          description={target.isCurrent ? t.unbindCurrentConfirmMessage : target.deviceName}
+          close={() => setTarget(null)}
+        >
+          <button onClick={() => setTarget(null)}>{t.cancel}</button>
+          <button
+            disabled={action.busy}
+            className="danger"
+            onClick={() => void action.run(async () => {
+              await command('unbind_device', { id: target.id });
+              setTarget(null);
+              await refresh();
+            })}
+          >
+            {t.unbindDevice}
+          </button>
+        </Dialog>
+      )}
+    </div>
+  );
 }
-function Plans({account,plans}:{account:Account;plans:Plan[]}){
- const {t,locale}=useCopy(),[tab,setTab]=useState<"plans"|"packs">("plans");
- const packs=account.traffic?.entries?.filter(p=>p.kind==="purchase")??[],balance=BigInt(account.traffic?.balanceBytes??0);
- return <Panel><div className="row"><Segment value={tab} label={t.planSectionTitle} items={[["plans",t.planTabPlans+" ("+plans.length+")"],["packs",t.planTabTrafficPacks+" ("+packs.length+")"]]} change={setTab}/><button className="compact" onClick={()=>void command("portal",{pricing:true}).catch(report)}>{tab==="plans"?t.planBuyAction:t.trafficPackBuyAction}</button></div>
- {tab==="plans"?(plans.length?plans.map(plan=><PlanCard key={plan.membershipId} plan={plan} packBalance={balance}/>):<Empty title={t.planEmptyTitle} detail={t.planEmptySubtitle}/>):<><p className="mono">{fmt(t.trafficPackTotalRemainingFormat,bytes(balance,locale))}</p>{packs.length?packs.map(p=>{
- const total=BigInt(p.deltaBytes),remaining=BigInt(p.remainingBytes),used=total-remaining;
- return <article className="plan" key={p.operationId}><div className="inline"><strong>{fmt(t.trafficPackItemTitleFormat,bytes(total,locale))}</strong><span className={"badge "+(remaining>0?"green":"")}>{remaining>0?t.trafficPackAvailableBadge:t.trafficPackDepletedBadge}</span></div><p>{t.trafficPackPurchasedPrefix} · {date(p.createdAt,locale)}</p><div className="row sub"><span>{fmt(t.planRemainingFormat,bytes(remaining,locale))}</span><span>{fmt(t.planUsedFormat,bytes(used,locale),bytes(total,locale))}</span></div><Progress used={used} total={total} label={t.planTabTrafficPacks}/></article>
- }):<Empty title={t.trafficPackEmptyTitle} detail={t.trafficPackEmptySubtitle}/>}</>}</Panel>
+
+function PlanCard({ plan, packBalance }: { plan: Plan; packBalance: bigint }) {
+  const { t, locale } = useCopy();
+  const activeId = useApp((s) => s.desktop?.activePlanId);
+  const action = useAction();
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), 1800);
+    return () => clearTimeout(timer);
+  }, [done]);
+
+  const used = BigInt(plan.usedTrafficBytes ?? 0);
+  const total = BigInt(plan.monthlyTrafficBytes ?? 0);
+  const synced = activeId === plan.membershipId;
+  const quotaExhausted = plan.status === 'quota-exhausted';
+
+  const summary = [
+    plan.planType && (plan.planType === 'dedicated' ? t.planTypeDedicated : t.planTypeShared),
+    plan.subscriptionType && (plan.subscriptionType === 'subscription' ? t.planSubTypeSubscription : t.planSubTypeOneTime),
+    `${t.planStartPrefix} ${date(plan.startsAt, locale)}`,
+    `${t.planExpiresPrefix} ${date(plan.expiresAt, locale)}`,
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <article className="plan">
+      <header className="row">
+        <div className="inline wrap">
+          <strong>{currentPlanName(plan, locale)}</strong>
+          <span className={quotaExhausted ? 'badge danger' : 'badge green'}>
+            {quotaExhausted ? t.planStateQuotaExhausted : t.planStateActive}
+          </span>
+          {synced && <span className="badge">{t.planSyncedBadge}</span>}
+        </div>
+        {quotaExhausted
+          ? (
+              <button
+                disabled={action.busy}
+                className="primary compact"
+                onClick={() => void action.run(() => command('portal', { pricing: true }))}
+              >
+                <ArrowUpRight size={13} />
+                {t.trafficPackBuyAction}
+              </button>
+            )
+          : (
+              <button
+                disabled={action.busy}
+                className="compact"
+                onClick={() => void action.run(async () => {
+                  await command('sync_plan', { id: plan.membershipId });
+                  await Promise.all([loadProxies(), refresh()]);
+                  setDone(true);
+                })}
+              >
+                {action.busy ? <Spinner /> : done ? <Check size={13} /> : <RefreshCw size={13} />}
+                {action.busy ? t.planSyncing : done ? t.planSyncDone : synced ? t.planResyncConfig : t.planSyncAndApply}
+              </button>
+            )}
+      </header>
+      <p>{summary}</p>
+      <div className="row sub mono">
+        <span>{fmt(t.planUsedFormat, bytes(used, locale), total > 0n ? bytes(total, locale) : t.unlimited)}</span>
+        {plan.usage && (
+          <span>
+            ↑
+            {' '}
+            {bytes(plan.usage.billedUplinkBytes, locale)}
+            {'\u3000↓ '}
+            {bytes(plan.usage.billedDownlinkBytes, locale)}
+          </span>
+        )}
+      </div>
+      <Progress label={t.planSectionTitle} used={used} total={total} quotaExhausted={quotaExhausted} />
+      {total > 0n && used > total && (
+        <p className="warning">
+          {fmt(
+            packBalance > 0n ? t.planOverageTrafficPackFormat : t.planOverageBaseFormat,
+            bytes(used - total, locale)
+          )}
+        </p>
+      )}
+      <Devices plan={plan} />
+    </article>
+  );
 }
-export function OverviewView(){
- const {t}=useCopy(),account=useAccount(s=>s.account);
- if(!account)return <Page title="navOverview"><Upgrade/><Hero plans={[]}/><Panel><div className="inline"><Spinner/><span>{t.loading}</span></div></Panel></Page>;
- const now=Date.now();
- const activePlans=account.memberships.filter(plan=>isActive(plan,now));
- const visiblePlans=account.memberships.filter(plan=>isVisibleInPlanList(plan,now));
- return <Page title="navOverview">
-  <Upgrade/>
-  <Hero plans={activePlans}/>
-  <AccountCard account={account} plans={visiblePlans}/>
-  <Plans account={account} plans={visiblePlans}/>
- </Page>
+
+function Plans({ account, plans }: { account: Account; plans: Plan[] }) {
+  const { t, locale } = useCopy();
+  const [tab, setTab] = useState<'plans' | 'packs'>('plans');
+  const packs = account.traffic?.entries?.filter((p) => p.kind === 'purchase') ?? [];
+  const balance = BigInt(account.traffic?.balanceBytes ?? 0);
+
+  return (
+    <Panel>
+      <div className="row">
+        <Segment
+          value={tab}
+          label={t.planSectionTitle}
+          items={[
+            ['plans', `${t.planTabPlans} (${plans.length})`],
+            ['packs', `${t.planTabTrafficPacks} (${packs.length})`],
+          ]}
+          change={setTab}
+        />
+        <button className="compact" onClick={() => void command('portal', { pricing: true }).catch(report)}>
+          {tab === 'plans' ? t.planBuyAction : t.trafficPackBuyAction}
+        </button>
+      </div>
+      {tab === 'plans'
+        ? (
+            plans.length
+              ? plans.map((plan) => <PlanCard key={plan.membershipId} plan={plan} packBalance={balance} />)
+              : <Empty title={t.planEmptyTitle} detail={t.planEmptySubtitle} />
+          )
+        : (
+            <>
+              <p className="mono">{fmt(t.trafficPackTotalRemainingFormat, bytes(balance, locale))}</p>
+              {packs.length
+                ? packs.map((p) => {
+                    const total = BigInt(p.deltaBytes);
+                    const remaining = BigInt(p.remainingBytes);
+                    const used = total - remaining;
+                    return (
+                      <article className="plan" key={p.operationId}>
+                        <div className="inline">
+                          <strong>{fmt(t.trafficPackItemTitleFormat, bytes(total, locale))}</strong>
+                          <span className={'badge ' + (remaining > 0 ? 'green' : '')}>
+                            {remaining > 0 ? t.trafficPackAvailableBadge : t.trafficPackDepletedBadge}
+                          </span>
+                        </div>
+                        <p>
+                          {t.trafficPackPurchasedPrefix}
+                          {' · '}
+                          {date(p.createdAt, locale)}
+                        </p>
+                        <div className="row sub">
+                          <span>{fmt(t.planRemainingFormat, bytes(remaining, locale))}</span>
+                          <span>{fmt(t.planUsedFormat, bytes(used, locale), bytes(total, locale))}</span>
+                        </div>
+                        <Progress used={used} total={total} label={t.planTabTrafficPacks} />
+                      </article>
+                    );
+                  })
+                : <Empty title={t.trafficPackEmptyTitle} detail={t.trafficPackEmptySubtitle} />}
+            </>
+          )}
+    </Panel>
+  );
+}
+
+export function OverviewView() {
+  const { t } = useCopy();
+  const account = useAccount((s) => s.account);
+  if (!account) {
+    return (
+      <Page title="navOverview">
+        <Upgrade />
+        <Hero plans={[]} />
+        <Panel>
+          <div className="inline">
+            <Spinner />
+            <span>{t.loading}</span>
+          </div>
+        </Panel>
+      </Page>
+    );
+  }
+  const now = Date.now();
+  const activePlans = account.memberships.filter((plan) => isActive(plan, now));
+  const visiblePlans = account.memberships.filter((plan) => isVisibleInPlanList(plan, now));
+  return (
+    <Page title="navOverview">
+      <Upgrade />
+      <Hero plans={activePlans} />
+      <AccountCard account={account} plans={visiblePlans} />
+      <Plans account={account} plans={visiblePlans} />
+    </Page>
+  );
 }

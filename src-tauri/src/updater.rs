@@ -351,7 +351,7 @@ fn system_installer(_package: Package, path: &Path) -> Option<Command> {
         return None;
     }
     let mut installer = Command::new(executable);
-    installer.arg("/i").arg(path);
+    installer.arg("/i").arg(path).arg("/qb");
     Some(installer)
 }
 

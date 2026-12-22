@@ -481,11 +481,14 @@ impl Runtime {
         self.authenticated=true;
         let now=Utc::now();
         let active_id=self.state.prefs.active_plan_id;
+        let mut raw_devices:Option<Value>=None;
         if self.state.running {
             let policy=match account.eligible(active_id,now,true){
                 Ok(plan)=>{
                     let raw=match auth.session.devices().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
-                    let devices:DeviceList=decode(raw)?;plan.check_device(&devices.devices)
+                    let devices:DeviceList=decode(raw.clone())?;
+                    raw_devices=Some(raw);
+                    plan.check_device(&devices.devices)
                 }
                 Err(e)=>Err(e),
             };
@@ -521,6 +524,9 @@ impl Runtime {
         }else{None};
         self.publish(app);
         let _=app.emit("account-updated",&value);
+        if let Some(devices)=&raw_devices{
+            let _=app.emit("devices-updated",devices);
+        }
         if let Some((expected_account,plan_id,plan_name))=login_sync_target{
             diag_info!("sync","scheduling background login auto-sync for active plan {plan_id} ({plan_name})");
             let handle=app.clone();

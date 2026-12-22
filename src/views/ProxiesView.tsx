@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpDown,
@@ -9,10 +9,10 @@ import {
   Star,
   Workflow,
   X,
-} from "lucide-react";
-import { Empty, Modes, Page, Panel, Spinner, useAction } from "../components/common";
-import { displayNode } from "../i18n/displayNode";
-import { fmt, useCopy } from "../i18n/format";
+} from 'lucide-react';
+import { Empty, Modes, Page, Panel, Spinner, useAction } from '../components/common';
+import { displayNode } from '../i18n/displayNode';
+import { fmt, useCopy } from '../i18n/format';
 import {
   command,
   loadProxies,
@@ -23,17 +23,17 @@ import {
   useProxies,
   type ProxyGroup,
   type ProxyNode,
-} from "../stores/desktop";
+} from '../stores/desktop';
 
-type SortMode = "original" | "latency" | "name";
-const sortOrder: SortMode[] = ["original", "latency", "name"];
+type SortMode = 'original' | 'latency' | 'name';
+const sortOrder: SortMode[] = ['original', 'latency', 'name'];
 
-function latencyClass(value: number | null | "pending" | undefined): string {
-  if (value === undefined || value === "pending") return "muted";
-  if (value === null) return "danger";
-  if (value < 150) return "good";
-  if (value <= 350) return "warn";
-  return "danger";
+function latencyClass(value: number | null | 'pending' | undefined): string {
+  if (value === undefined || value === 'pending') return 'muted';
+  if (value === null) return 'danger';
+  if (value < 150) return 'good';
+  if (value <= 350) return 'warn';
+  return 'danger';
 }
 
 function ProxyGroupCard({
@@ -53,14 +53,14 @@ function ProxyGroupCard({
   const savedFavorites = useApp((s) => s.desktop?.favorites);
   const pings = useProxies((s) => s.pings);
   const [open, setOpen] = useState(defaultOpen);
-  const [sort, setSort] = useState<SortMode>("original");
+  const [sort, setSort] = useState<SortMode>('original');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState('');
   const [testingGroup, setTestingGroup] = useState(false);
 
-  const selectedNode = group.now ?? group.proxies[0] ?? "";
+  const selectedNode = group.now ?? group.proxies[0] ?? '';
   const favorites = savedFavorites ?? [];
-  const isSelectable = group.type.toLowerCase() === "select";
+  const isSelectable = group.type.toLowerCase() === 'select';
 
   const visibleNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -68,14 +68,14 @@ function ProxyGroupCard({
       ? group.proxies.filter((name) => name.toLowerCase().includes(q))
       : [...group.proxies];
 
-    if (sort === "name") {
+    if (sort === 'name') {
       list.sort((a, b) => a.localeCompare(b));
-    } else if (sort === "latency") {
+    } else if (sort === 'latency') {
       list.sort((a, b) => {
         const pa = pings[a];
         const pb = pings[b];
-        const va = typeof pa === "number" ? pa : Number.POSITIVE_INFINITY;
-        const vb = typeof pb === "number" ? pb : Number.POSITIVE_INFINITY;
+        const va = typeof pa === 'number' ? pa : Number.POSITIVE_INFINITY;
+        const vb = typeof pb === 'number' ? pb : Number.POSITIVE_INFINITY;
         return va - vb;
       });
     }
@@ -105,10 +105,10 @@ function ProxyGroupCard({
     setSort(sortOrder[(idx + 1) % sortOrder.length]);
   }
 
-  const sortLabel =
-    sort === "original"
+  const sortLabel
+    = sort === 'original'
       ? t.sortOriginal
-      : sort === "latency"
+      : sort === 'latency'
         ? t.sortLatency
         : t.sortName;
 
@@ -140,12 +140,12 @@ function ProxyGroupCard({
           </button>
           <button
             type="button"
-            className={"icon" + (searchOpen ? " active" : "")}
+            className={'icon' + (searchOpen ? ' active' : '')}
             aria-label={t.search}
             title={t.search}
             onClick={() => {
               setSearchOpen((v) => !v);
-              if (searchOpen) setQuery("");
+              if (searchOpen) setQuery('');
             }}
           >
             <Search size={14} />
@@ -166,7 +166,7 @@ function ProxyGroupCard({
             aria-label={open ? t.collapse : t.expand}
             onClick={() => setOpen((v) => !v)}
           >
-            <ChevronDown className={open ? "rotated" : ""} size={15} />
+            <ChevronDown className={open ? 'rotated' : ''} size={15} />
           </button>
         </div>
       </header>
@@ -188,7 +188,7 @@ function ProxyGroupCard({
                   type="button"
                   className="icon"
                   aria-label={t.clearSearch}
-                  onClick={() => setQuery("")}
+                  onClick={() => setQuery('')}
                 >
                   <X size={14} />
                 </button>
@@ -200,7 +200,7 @@ function ProxyGroupCard({
             {visibleNodes.map((name) => {
               const isSelected = name === selectedNode;
               const isFav = favorites.some(
-                (f) => f.group === group.name && f.node === name,
+                (f) => f.group === group.name && f.node === name
               );
               const nodeMeta = nodeMap.get(name);
               const nestedGroup = groupMap.get(name);
@@ -210,14 +210,14 @@ function ProxyGroupCard({
               return (
                 <div
                   key={name}
-                  className={"node-card" + (isSelected ? " selected" : "")}
+                  className={'node-card' + (isSelected ? ' selected' : '')}
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
                   onClick={() => { if (isSelectable) onSelect(group.name, name); }}
                   onKeyDown={(e) => {
                     if (!isSelectable || e.target !== e.currentTarget) return;
-                    if (e.key === "Enter" || e.key === " ") {
+                    if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       onSelect(group.name, name);
                     }
@@ -230,7 +230,7 @@ function ProxyGroupCard({
                     </span>
                     <button
                       type="button"
-                      className={"icon star" + (isFav ? " pinned" : "")}
+                      className={'icon star' + (isFav ? ' pinned' : '')}
                       aria-label={
                         isFav ? t.proxiesUnpinFavoriteHelp : t.proxiesPinFavoriteHelp
                       }
@@ -239,13 +239,13 @@ function ProxyGroupCard({
                       }
                       onClick={(e) => {
                         e.stopPropagation();
-                        void command("toggle_favorite", {
+                        void command('toggle_favorite', {
                           group: group.name,
                           node: name,
                         }).catch(report);
                       }}
                     >
-                      <Star size={14} fill={isFav ? "currentColor" : "none"} />
+                      <Star size={14} fill={isFav ? 'currentColor' : 'none'} />
                     </button>
                   </div>
 
@@ -264,22 +264,28 @@ function ProxyGroupCard({
                     {isDirectTestable && (
                       <button
                         type="button"
-                        className={"latency " + latencyClass(latency)}
+                        className={'latency ' + latencyClass(latency)}
                         title={t.proxiesTestNodeHelp}
                         onClick={(e) => {
                           e.stopPropagation();
                           void ping(name);
                         }}
                       >
-                        {latency === "pending" ? (
-                          <Spinner />
-                        ) : typeof latency === "number" ? (
-                          `${latency} ${t.unitMs}`
-                        ) : latency === null ? (
-                          t.proxiesTimeout
-                        ) : (
-                          t.proxiesPing
-                        )}
+                        {latency === 'pending'
+                          ? (
+                              <Spinner />
+                            )
+                          : typeof latency === 'number'
+                            ? (
+                                `${latency} ${t.unitMs}`
+                              )
+                            : latency === null
+                              ? (
+                                  t.proxiesTimeout
+                                )
+                              : (
+                                  t.proxiesPing
+                                )}
                       </button>
                     )}
                   </div>
@@ -307,21 +313,21 @@ export function ProxiesView() {
     if (!selection) return;
     const id = ++toastId.current;
     setToast({ id, node });
-    void selection.catch(() => setToast(current => current?.id === id ? null : current));
+    void selection.catch(() => setToast((current) => current?.id === id ? null : current));
   }
 
   const nodeMap = useMemo(
     () => new Map(proxies.map((p) => [p.name, p])),
-    [proxies],
+    [proxies]
   );
   const groupMap = useMemo(
     () => new Map(groups.map((g) => [g.name, g])),
-    [groups],
+    [groups]
   );
 
   async function handleRefresh() {
     if (!desktop?.running && desktop?.activePlanId) {
-      await command("sync_plan", { id: desktop.activePlanId });
+      await command('sync_plan', { id: desktop.activePlanId });
     }
     await loadProxies();
   }
@@ -330,18 +336,21 @@ export function ProxiesView() {
     <Page
       title="navProxies"
       className="proxies-page"
-      overlay={
+      overlay={(
         <div className="proxy-toast-region" role="status" aria-atomic="true">
           {toast && (
-            <div className="proxy-switch-toast" key={toast.id}
-              onAnimationEnd={() => setToast(current => current?.id === toast.id ? null : current)}>
+            <div
+              className="proxy-switch-toast"
+              key={toast.id}
+              onAnimationEnd={() => setToast((current) => current?.id === toast.id ? null : current)}
+            >
               <CheckCircle size={15} aria-hidden="true" />
               <span>{fmt(t.proxiesSwitchedFormat, displayNode(toast.node))}</span>
             </div>
           )}
         </div>
-      }
-      bar={
+      )}
+      bar={(
         <div className="page-bar">
           <Modes />
           <button
@@ -354,36 +363,38 @@ export function ProxiesView() {
             <span>{action.busy ? t.refreshing : t.refresh}</span>
           </button>
         </div>
-      }
-    >
-      {groups.length === 0 ? (
-        <Panel>
-          <Empty
-            icon={<Workflow size={26} />}
-            title={
-              desktop?.running
-                ? t.proxiesEmptyGroupsTitle
-                : t.proxiesEmptyKernelTitle
-            }
-            detail={
-              desktop?.running
-                ? t.proxiesEmptyGroupsSubtitle
-                : t.proxiesEmptyKernelSubtitle
-            }
-          />
-        </Panel>
-      ) : (
-        groups.map((group, idx) => (
-          <ProxyGroupCard
-            key={group.name}
-            group={group}
-            defaultOpen={idx === 0}
-            nodeMap={nodeMap}
-            groupMap={groupMap}
-            onSelect={handleSelect}
-          />
-        ))
       )}
+    >
+      {groups.length === 0
+        ? (
+            <Panel>
+              <Empty
+                icon={<Workflow size={26} />}
+                title={
+                  desktop?.running
+                    ? t.proxiesEmptyGroupsTitle
+                    : t.proxiesEmptyKernelTitle
+                }
+                detail={
+                  desktop?.running
+                    ? t.proxiesEmptyGroupsSubtitle
+                    : t.proxiesEmptyKernelSubtitle
+                }
+              />
+            </Panel>
+          )
+        : (
+            groups.map((group, idx) => (
+              <ProxyGroupCard
+                key={group.name}
+                group={group}
+                defaultOpen={idx === 0}
+                nodeMap={nodeMap}
+                groupMap={groupMap}
+                onSelect={handleSelect}
+              />
+            ))
+          )}
     </Page>
   );
 }

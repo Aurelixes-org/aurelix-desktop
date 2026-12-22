@@ -252,7 +252,7 @@ jobs:
           node scripts/publish-release-r2.mjs \
             --version "v${{ needs.check-version.outputs.version }}" \
             --artifacts-dir ./release-artifacts \
-            --keep 10
+            --keep 7
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

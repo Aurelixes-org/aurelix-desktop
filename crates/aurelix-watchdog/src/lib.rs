@@ -23,15 +23,62 @@ pub fn recovery_lock(dir: &Path) -> io::Result<File> {
 }
 
 #[cfg(windows)]
+fn windows_job_requires_breakaway() -> bool {
+    use std::{mem::size_of, ptr};
+    use windows_sys::Win32::System::{
+        JobObjects::{
+            IsProcessInJob, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+        },
+        Threading::GetCurrentProcess,
+    };
+
+    let mut in_job = 0;
+    if unsafe { IsProcessInJob(GetCurrentProcess(), ptr::null_mut(), &mut in_job) } == 0 {
+        return true;
+    }
+    if in_job == 0 {
+        return false;
+    }
+
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        QueryInformationJobObject(
+            ptr::null_mut(),
+            JobObjectExtendedLimitInformation,
+            (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return true;
+    }
+
+    let limit_flags = info.BasicLimitInformation.LimitFlags;
+    let allows_breakaway =
+        (limit_flags & (JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)) != 0;
+    let kill_on_close = (limit_flags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) != 0;
+
+    // Break away whenever permitted, or when the job would kill children on close
+    // (failing safely if breakaway is forbidden). Omit breakaway for benign host jobs
+    // such as the Windows PCA/installer job that neither sets KILL_ON_JOB_CLOSE nor
+    // permits breakaway.
+    allows_breakaway || kill_on_close
+}
+
+#[cfg(windows)]
 pub fn configure_windows_launcher(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::{
         CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
     };
-    // A host job that forbids breakaway cannot safely run the watchdog.
-    command.creation_flags(
-        CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB,
-    );
+    let mut flags = CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW;
+    if windows_job_requires_breakaway() {
+        flags |= CREATE_BREAKAWAY_FROM_JOB;
+    }
+    command.creation_flags(flags);
 }
 
 impl Watchdog {

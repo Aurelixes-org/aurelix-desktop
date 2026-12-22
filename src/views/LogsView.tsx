@@ -1,33 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Pause, Play, ScrollText, Search, Trash2, X } from "lucide-react";
-import { Empty, Page, Panel } from "../components/common";
-import { useCopy } from "../i18n/format";
-import { command, report, useLogs, type Log } from "../stores/desktop";
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, Pause, Play, ScrollText, Search, Trash2, X } from 'lucide-react';
+import { Empty, Page, Panel } from '../components/common';
+import { useCopy } from '../i18n/format';
+import { command, report, useLogs, type Log } from '../stores/desktop';
 
-type LogFilter = "all" | "error" | "warning" | "info" | "debug" | "kernel";
+type LogFilter = 'all' | 'error' | 'warning' | 'info' | 'debug' | 'kernel';
 
 function formatClock(timestamp: number): string {
   const d = new Date(timestamp);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
 }
 
-function normalizeLevel(raw: string): Exclude<LogFilter, "all"> {
+function normalizeLevel(raw: string): Exclude<LogFilter, 'all'> {
   const v = raw.toLowerCase();
-  if (v.includes("err")) return "error";
-  if (v.includes("warn")) return "warning";
-  if (v.includes("debug")) return "debug";
-  if (v.includes("kernel") || v.includes("core")) return "kernel";
-  return "info";
+  if (v.includes('err')) return 'error';
+  if (v.includes('warn')) return 'warning';
+  if (v.includes('debug')) return 'debug';
+  if (v.includes('kernel') || v.includes('core')) return 'kernel';
+  return 'info';
 }
 
 export function LogsView() {
   const { t } = useCopy();
   const liveEntries = useLogs((s) => s.entries);
-  const [filter, setFilter] = useState<LogFilter>("all");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<LogFilter>('all');
+  const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
   const [frozen, setFrozen] = useState<Log[]>([]);
   const [copied, setCopied] = useState(false);
@@ -45,7 +45,7 @@ export function LogsView() {
     const q = query.trim().toLowerCase();
     return entries.filter((entry) => {
       const level = normalizeLevel(entry.type);
-      if (filter !== "all" && level !== filter) return false;
+      if (filter !== 'all' && level !== filter) return false;
       if (q && !entry.payload.toLowerCase().includes(q) && !level.includes(q)) {
         return false;
       }
@@ -76,11 +76,11 @@ export function LogsView() {
     const text = filtered
       .map(
         (entry) =>
-          `${formatClock(entry.at)} [${normalizeLevel(entry.type).toUpperCase()}] ${entry.payload}`,
+          `${formatClock(entry.at)} [${normalizeLevel(entry.type).toUpperCase()}] ${entry.payload}`
       )
-      .join("\n");
+      .join('\n');
     try {
-      await command("clipboard", { text });
+      await command('clipboard', { text });
       setCopied(true);
     } catch (err) {
       report(err);
@@ -88,26 +88,26 @@ export function LogsView() {
   }
 
   const pills: [LogFilter, string][] = [
-    ["all", t.logsFilterAll],
-    ["error", t.logsFilterError],
-    ["warning", t.logsFilterWarning],
-    ["info", t.logsFilterInfo],
-    ["debug", t.logsFilterDebug],
-    ["kernel", t.logsFilterKernel],
+    ['all', t.logsFilterAll],
+    ['error', t.logsFilterError],
+    ['warning', t.logsFilterWarning],
+    ['info', t.logsFilterInfo],
+    ['debug', t.logsFilterDebug],
+    ['kernel', t.logsFilterKernel],
   ];
 
   return (
     <Page
       title="navLogs"
       className="fixed-page"
-      bar={
+      bar={(
         <div className="page-bar">
           <div className="filter-pills" role="group" aria-label={t.navLogs}>
             {pills.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
-                className={"pill-filter" + (filter === key ? " active" : "")}
+                className={'pill-filter' + (filter === key ? ' active' : '')}
                 aria-pressed={filter === key}
                 onClick={() => setFilter(key)}
               >
@@ -130,7 +130,7 @@ export function LogsView() {
                   type="button"
                   className="icon"
                   aria-label={t.clearSearch}
-                  onClick={() => setQuery("")}
+                  onClick={() => setQuery('')}
                 >
                   <X size={13} />
                 </button>
@@ -167,37 +167,41 @@ export function LogsView() {
             </button>
           </div>
         </div>
-      }
+      )}
     >
       <Panel className="stream-panel">
-        {entries.length === 0 ? (
-          <Empty
-            icon={<ScrollText size={26} />}
-            title={t.logsEmptyTitle}
-            detail={t.logsEmptySubtitle}
-          />
-        ) : filtered.length === 0 ? (
-          <Empty
-            icon={<Search size={24} />}
-            title={t.logsEmptySearchTitle}
-            detail={t.logsEmptySearchSubtitle}
-          />
-        ) : (
-          <div ref={streamRef} className="log-stream mono">
-            {filtered.map((entry) => {
-              const level = normalizeLevel(entry.type);
-              return (
-                <div key={entry.id} className="log-row">
-                  <span className="log-time">{formatClock(entry.at)}</span>
-                  <span className={"log-level " + level}>
-                    {level.toUpperCase()}
-                  </span>
-                  <span className="log-text">{entry.payload}</span>
+        {entries.length === 0
+          ? (
+              <Empty
+                icon={<ScrollText size={26} />}
+                title={t.logsEmptyTitle}
+                detail={t.logsEmptySubtitle}
+              />
+            )
+          : filtered.length === 0
+            ? (
+                <Empty
+                  icon={<Search size={24} />}
+                  title={t.logsEmptySearchTitle}
+                  detail={t.logsEmptySearchSubtitle}
+                />
+              )
+            : (
+                <div ref={streamRef} className="log-stream mono">
+                  {filtered.map((entry) => {
+                    const level = normalizeLevel(entry.type);
+                    return (
+                      <div key={entry.id} className="log-row">
+                        <span className="log-time">{formatClock(entry.at)}</span>
+                        <span className={'log-level ' + level}>
+                          {level.toUpperCase()}
+                        </span>
+                        <span className="log-text">{entry.payload}</span>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
       </Panel>
     </Page>
   );

@@ -1,11 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
-import { createPortal } from "react-dom";
-import { isTauri } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { ArrowLeftRight, Pause, Play, Search, Trash2, X } from "lucide-react";
-import { Empty, Page, Panel } from "../components/common";
-import { displayNode } from "../i18n/displayNode";
-import { bytes, fmt, useCopy } from "../i18n/format";
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { isTauri } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { ArrowLeftRight, Pause, Play, Search, Trash2, X } from 'lucide-react';
+import { Empty, Page, Panel } from '../components/common';
+import { displayNode } from '../i18n/displayNode';
+import { bytes, fmt, useCopy } from '../i18n/format';
 import {
   command,
   report,
@@ -14,7 +14,7 @@ import {
   useTraffic,
   type Connection,
   type Connections,
-} from "../stores/desktop";
+} from '../stores/desktop';
 
 const ROW_HEIGHT = 56;
 const OVERSCAN = 6;
@@ -24,15 +24,15 @@ const CHART_PADDING = 6;
 const CHART_PLOT_WIDTH = CHART_WIDTH - 2 * CHART_PADDING;
 const CHART_BASELINE = CHART_HEIGHT - CHART_PADDING;
 const sampleTime = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-  numberingSystem: "latn",
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+  numberingSystem: 'latn',
 });
 
 function connectionHost(conn: Connection): string {
-  const host = conn.metadata.host || conn.metadata.destinationIP || "—";
+  const host = conn.metadata.host || conn.metadata.destinationIP || '—';
   return conn.metadata.destinationPort
     ? `${host}:${conn.metadata.destinationPort}`
     : host;
@@ -54,22 +54,22 @@ function TrafficSparklineHeader({
 
   useEffect(() => {
     const clearHover = () => setHover(null);
-    window.addEventListener("resize", clearHover);
-    return () => window.removeEventListener("resize", clearHover);
+    window.addEventListener('resize', clearHover);
+    return () => window.removeEventListener('resize', clearHover);
   }, []);
 
   const hasLine = history.length >= 2;
   const maxValue = Math.max(1024, ...history.map((sample) => Math.max(sample.up, sample.down)));
   const pointX = (index: number) => CHART_PADDING + index * CHART_PLOT_WIDTH / Math.max(1, history.length - 1);
   const pointY = (rate: number) => CHART_BASELINE - Math.max(0, rate) / maxValue * (CHART_BASELINE - CHART_PADDING);
-  const downPoints = history.map((sample, index) => `${pointX(index)},${pointY(sample.down)}`).join(" ");
-  const upPoints = history.map((sample, index) => `${pointX(index)},${pointY(sample.up)}`).join(" ");
+  const downPoints = history.map((sample, index) => `${pointX(index)},${pointY(sample.down)}`).join(' ');
+  const upPoints = history.map((sample, index) => `${pointX(index)},${pointY(sample.up)}`).join(' ');
   const areaBase = `${CHART_WIDTH - CHART_PADDING},${CHART_BASELINE} ${CHART_PADDING},${CHART_BASELINE}`;
   const hoveredIndex = hover && hasLine ? Math.round(hover.fraction * (history.length - 1)) : 0;
   const sample = hover && hasLine ? history[hoveredIndex] : undefined;
 
   function trackPointer(event: PointerEvent<SVGSVGElement>) {
-    if (event.pointerType === "touch") return;
+    if (event.pointerType === 'touch') return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - rect.left) * CHART_WIDTH / rect.width;
     setHover({
@@ -84,11 +84,17 @@ function TrafficSparklineHeader({
       <div className="sparkline-metrics">
         <div className="metric-block">
           <small>{t.connectionsDownloadLabel}</small>
-          <strong className="mono down">{bytes(down, locale)}/s</strong>
+          <strong className="mono down">
+            {bytes(down, locale)}
+            /s
+          </strong>
         </div>
         <div className="metric-block">
           <small>{t.connectionsUploadLabel}</small>
-          <strong className="mono up">{bytes(up, locale)}/s</strong>
+          <strong className="mono up">
+            {bytes(up, locale)}
+            /s
+          </strong>
         </div>
         <div className="inline wrap">
           <span className="badge mono">
@@ -122,25 +128,39 @@ function TrafficSparklineHeader({
           </linearGradient>
         </defs>
         <line className="sparkline-grid" x1={CHART_PADDING} x2={CHART_WIDTH - CHART_PADDING} y1={CHART_HEIGHT / 2} y2={CHART_HEIGHT / 2} />
-        {hasLine && <>
-          <polygon points={`${downPoints} ${areaBase}`} fill={`url(#${gradientId}-down)`} />
-          <polygon points={`${upPoints} ${areaBase}`} fill={`url(#${gradientId}-up)`} />
-          <polyline className="spark-down" points={downPoints} />
-          <polyline className="spark-up" points={upPoints} />
-        </>}
-        {sample && <g className="sparkline-hover" transform={`translate(${pointX(hoveredIndex)} 0)`}>
-          <line className="sparkline-crosshair" y1={CHART_PADDING - 2} y2={CHART_BASELINE + 2} />
-          <circle className="spark-down" cy={pointY(sample.down)} r={sample.down === sample.up ? 4.5 : 2.75} />
-          <circle className="spark-up" cy={pointY(sample.up)} r={sample.down === sample.up ? 1.75 : 2.75} />
-        </g>}
+        {hasLine && (
+          <>
+            <polygon points={`${downPoints} ${areaBase}`} fill={`url(#${gradientId}-down)`} />
+            <polygon points={`${upPoints} ${areaBase}`} fill={`url(#${gradientId}-up)`} />
+            <polyline className="spark-down" points={downPoints} />
+            <polyline className="spark-up" points={upPoints} />
+          </>
+        )}
+        {sample && (
+          <g className="sparkline-hover" transform={`translate(${pointX(hoveredIndex)} 0)`}>
+            <line className="sparkline-crosshair" y1={CHART_PADDING - 2} y2={CHART_BASELINE + 2} />
+            <circle className="spark-down" cy={pointY(sample.down)} r={sample.down === sample.up ? 4.5 : 2.75} />
+            <circle className="spark-up" cy={pointY(sample.up)} r={sample.down === sample.up ? 1.75 : 2.75} />
+          </g>
+        )}
       </svg>
       {hover && sample && createPortal(
         <div className="sparkline-tooltip mono" style={{ top: hover.top, right: hover.right }}>
           <time dateTime={new Date(sample.at).toISOString()}>{sampleTime.format(sample.at)}</time>
-          <span className="spark-down">↓ {bytes(sample.down, locale)}/s</span>
-          <span className="spark-up">↑ {bytes(sample.up, locale)}/s</span>
+          <span className="spark-down">
+            ↓
+            {' '}
+            {bytes(sample.down, locale)}
+            /s
+          </span>
+          <span className="spark-up">
+            ↑
+            {' '}
+            {bytes(sample.up, locale)}
+            /s
+          </span>
         </div>,
-        document.body,
+        document.body
       )}
     </Panel>
   );
@@ -150,7 +170,7 @@ export function ConnectionsView() {
   const { t, locale } = useCopy();
   const running = useApp((s) => Boolean(s.desktop?.running));
   const data = useConnections();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
   const [frozen, setFrozen] = useState<Connections | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -162,7 +182,7 @@ export function ConnectionsView() {
     let active = true;
     let unlisten: UnlistenFn | null = null;
 
-    void listen<Connections>("connections-tick", ({ payload }) => {
+    void listen<Connections>('connections-tick', ({ payload }) => {
       if (active) {
         useConnections.setState({
           connections: payload.connections ?? [],
@@ -177,12 +197,12 @@ export function ConnectionsView() {
       })
       .catch(report);
 
-    void command("watch_connections", { enabled: true }).catch(report);
+    void command('watch_connections', { enabled: true }).catch(report);
 
     return () => {
       active = false;
       unlisten?.();
-      void command("watch_connections", { enabled: false }).catch(() => {});
+      void command('watch_connections', { enabled: false }).catch(() => {});
     };
   }, []);
 
@@ -213,7 +233,7 @@ export function ConnectionsView() {
         ...c.chains,
       ]
         .filter(Boolean)
-        .join(" ")
+        .join(' ')
         .toLowerCase();
       return target.includes(q);
     });
@@ -236,7 +256,7 @@ export function ConnectionsView() {
     <Page
       title="navConnections"
       className="fixed-page"
-      bar={
+      bar={(
         <div className="page-bar">
           <div className="search-box">
             <Search size={13} />
@@ -251,7 +271,7 @@ export function ConnectionsView() {
                 type="button"
                 className="icon"
                 aria-label={t.clearSearch}
-                onClick={() => setQuery("")}
+                onClick={() => setQuery('')}
               >
                 <X size={13} />
               </button>
@@ -271,14 +291,14 @@ export function ConnectionsView() {
               type="button"
               className="danger compact"
               disabled={!running || allConnections.length === 0}
-              onClick={() => void command("close_all_connections").catch(report)}
+              onClick={() => void command('close_all_connections').catch(report)}
             >
               <Trash2 size={13} />
               <span>{t.closeAll}</span>
             </button>
           </div>
         </div>
-      }
+      )}
     >
       <TrafficSparklineHeader
         activeCount={allConnections.length}
@@ -287,89 +307,100 @@ export function ConnectionsView() {
       />
 
       <Panel className="stream-panel">
-        {!running ? (
-          <Empty
-            icon={<ArrowLeftRight size={26} />}
-            title={t.connectionsEmptyKernelTitle}
-            detail={t.connectionsEmptyKernelSubtitle}
-          />
-        ) : allConnections.length === 0 ? (
-          <Empty
-            icon={<ArrowLeftRight size={26} />}
-            title={t.connectionsEmptyActiveTitle}
-            detail={t.connectionsEmptyActiveSubtitle}
-          />
-        ) : filtered.length === 0 ? (
-          <Empty
-            icon={<Search size={24} />}
-            title={t.connectionsEmptySearchTitle}
-            detail={t.connectionsEmptySearchSubtitle}
-          />
-        ) : (
-          <div
-            ref={listRef}
-            className="virtual-list"
-            onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-          >
-            <div
-              className="virtual-spacer"
-              style={{ height: `${totalHeight}px` }}
-            >
-              <div
-                className="virtual-window"
-                style={{ transform: `translateY(${startIndex * ROW_HEIGHT}px)` }}
-              >
-                {slice.map((conn) => {
-                  const host = connectionHost(conn);
-                  const chain = conn.chains[0]
-                    ? displayNode(conn.chains[0])
-                    : t.notAvailable;
-                  return (
+        {!running
+          ? (
+              <Empty
+                icon={<ArrowLeftRight size={26} />}
+                title={t.connectionsEmptyKernelTitle}
+                detail={t.connectionsEmptyKernelSubtitle}
+              />
+            )
+          : allConnections.length === 0
+            ? (
+                <Empty
+                  icon={<ArrowLeftRight size={26} />}
+                  title={t.connectionsEmptyActiveTitle}
+                  detail={t.connectionsEmptyActiveSubtitle}
+                />
+              )
+            : filtered.length === 0
+              ? (
+                  <Empty
+                    icon={<Search size={24} />}
+                    title={t.connectionsEmptySearchTitle}
+                    detail={t.connectionsEmptySearchSubtitle}
+                  />
+                )
+              : (
+                  <div
+                    ref={listRef}
+                    className="virtual-list"
+                    onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+                  >
                     <div
-                      key={conn.id}
-                      className="conn-row"
-                      style={{ height: `${ROW_HEIGHT}px` }}
+                      className="virtual-spacer"
+                      style={{ height: `${totalHeight}px` }}
                     >
-                      <div className="conn-main">
-                        <strong className="mono truncate" title={host}>
-                          {host}
-                        </strong>
-                        <div className="conn-meta">
-                          {conn.metadata.process && (
-                            <span className="truncate">
-                              {conn.metadata.process}
-                            </span>
-                          )}
-                          <span className="badge">{conn.rule || t.notAvailable}</span>
-                          <span className="badge accent">{chain}</span>
-                        </div>
-                      </div>
-                      <div className="conn-stats mono">
-                        <span className="down">
-                          ↓ {bytes(conn.download, locale)}
-                        </span>
-                        <span className="up">↑ {bytes(conn.upload, locale)}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={t.connectionsCloseHelp}
-                        title={t.connectionsCloseHelp}
-                        onClick={() =>
-                          void command("close_connection", { id: conn.id }).catch(
-                            report,
-                          )
-                        }
+                      <div
+                        className="virtual-window"
+                        style={{ transform: `translateY(${startIndex * ROW_HEIGHT}px)` }}
                       >
-                        <X size={14} />
-                      </button>
+                        {slice.map((conn) => {
+                          const host = connectionHost(conn);
+                          const chain = conn.chains[0]
+                            ? displayNode(conn.chains[0])
+                            : t.notAvailable;
+                          return (
+                            <div
+                              key={conn.id}
+                              className="conn-row"
+                              style={{ height: `${ROW_HEIGHT}px` }}
+                            >
+                              <div className="conn-main">
+                                <strong className="mono truncate" title={host}>
+                                  {host}
+                                </strong>
+                                <div className="conn-meta">
+                                  {conn.metadata.process && (
+                                    <span className="truncate">
+                                      {conn.metadata.process}
+                                    </span>
+                                  )}
+                                  <span className="badge">{conn.rule || t.notAvailable}</span>
+                                  <span className="badge accent">{chain}</span>
+                                </div>
+                              </div>
+                              <div className="conn-stats mono">
+                                <span className="down">
+                                  ↓
+                                  {' '}
+                                  {bytes(conn.download, locale)}
+                                </span>
+                                <span className="up">
+                                  ↑
+                                  {' '}
+                                  {bytes(conn.upload, locale)}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="icon"
+                                aria-label={t.connectionsCloseHelp}
+                                title={t.connectionsCloseHelp}
+                                onClick={() =>
+                                  void command('close_connection', { id: conn.id }).catch(
+                                    report
+                                  )}
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
+                  </div>
+                )}
       </Panel>
     </Page>
   );
