@@ -1,4 +1,4 @@
-use aurelix_shared::AppNotice;
+use aurelix_shared::{diag_warn, AppNotice};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -78,6 +78,16 @@ pub struct DeviceList {
     pub devices: Vec<Device>,
 }
 
+pub fn is_connection_policy_rejection(notice: &AppNotice) -> bool {
+    matches!(
+        notice,
+        AppNotice::AutoDisconnectedAccountDisabled
+            | AppNotice::AutoDisconnectedPlanExpired
+            | AppNotice::AutoDisconnectedQuotaExhausted { .. }
+            | AppNotice::AutoDisconnectedDeviceUnbound { .. }
+    )
+}
+
 impl Account {
     pub fn eligible(
         &self,
@@ -120,17 +130,25 @@ impl Account {
                 AppNotice::NoActivePlan
             });
         };
-        let bytes = |s: Option<&str>| {
-            s.unwrap_or("0")
-                .parse::<u128>()
-                .map_err(|_| AppNotice::NetworkError {
+        let bytes = |field: &str, s: Option<&str>| {
+            s.unwrap_or("0").parse::<u128>().map_err(|error| {
+                diag_warn!(
+                    "policy",
+                    "parse traffic field {field} failed for plan {}: {error}",
+                    plan.membership_id
+                );
+                AppNotice::NetworkError {
                     detail: String::new(),
-                })
+                }
+            })
         };
-        let quota = bytes(plan.monthly_traffic_bytes.as_deref())?;
+        let quota = bytes("monthlyTrafficBytes", plan.monthly_traffic_bytes.as_deref())?;
         if quota > 0
-            && bytes(plan.used_traffic_bytes.as_deref())? >= quota
-            && bytes(self.traffic.as_ref().map(|t| t.balance_bytes.as_str()))? == 0
+            && bytes("usedTrafficBytes", plan.used_traffic_bytes.as_deref())? >= quota
+            && bytes(
+                "balanceBytes",
+                self.traffic.as_ref().map(|t| t.balance_bytes.as_str()),
+            )? == 0
         {
             return Err(quota_notice(plan));
         }
@@ -238,6 +256,28 @@ mod tests {
             account.eligible(Some(id), Utc::now(), true),
             Err(AppNotice::AutoDisconnectedPlanExpired)
         ));
+    }
+
+    #[test]
+    fn traffic_parse_error_does_not_request_disconnect() {
+        let plan = plan();
+        let id = plan.membership_id;
+        let mut account = Account {
+            user: User {
+                status: UserStatus::Active,
+            },
+            memberships: vec![plan],
+            traffic: None,
+        };
+        let now = Utc::now();
+        let quota = account.eligible(Some(id), now, true).err().unwrap();
+        assert!(is_connection_policy_rejection(&quota));
+
+        account.memberships[0].monthly_traffic_bytes =
+            Some("340282366920938463463374607431768211456".into());
+        let error = account.eligible(Some(id), now, true).err().unwrap();
+        assert!(matches!(error, AppNotice::NetworkError { .. }));
+        assert!(!is_connection_policy_rejection(&error));
     }
 
     #[test]
@@ -433,6 +473,7 @@ mod tests {
         let heartbeat_notice = AppNotice::AutoDisconnectedQuotaExhausted {
             plan_name: "Plan".into(),
         };
+        assert!(is_connection_policy_rejection(&heartbeat_notice));
         for state in [
             Some(ServiceState::Pausing),
             Some(ServiceState::Paused),

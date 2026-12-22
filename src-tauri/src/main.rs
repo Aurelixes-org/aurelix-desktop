@@ -73,7 +73,7 @@ fn main() {
         ])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let controller = AppController::open(data_dir)?;
+            let (controller, mut runtime) = AppController::open(data_dir)?;
             app.manage(controller);
 
             let handle = app.handle().clone();
@@ -99,9 +99,9 @@ fn main() {
             // Startup stale proxy / orphan process / helper recovery
             let recover_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let controller = recover_handle.state::<AppController>();
-                let mut runtime = controller.runtime.lock().await;
-                if let Err(err) = runtime.recover(&recover_handle).await {
+                let result = runtime.recover().await;
+                runtime.publish(&recover_handle);
+                if let Err(err) = result {
                     diag_error!("startup", "startup recovery failed: {err:?}");
                     let _ = recover_handle.emit("notice", err);
                 }

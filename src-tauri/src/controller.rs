@@ -6,7 +6,7 @@ use crate::{
 };
 use aurelix_service::{
     api::AurelixApi,
-    policy::{Account, Device, DeviceList},
+    policy::{is_connection_policy_rejection, Account, Device, DeviceList},
     profile::{Profile,ProfileManager},
     DeviceMetadata,
 };
@@ -15,13 +15,21 @@ use chrono::Utc;
 use helper_client::{PrivilegedHelperClient as Helper,Request};
 use mihomo_core::{client::MihomoClient,process::{self,MihomoProcessManager},MihomoYAMLProxyParser};
 use serde_json::Value;
-use std::{fs,io,path::PathBuf,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
+use std::{
+    fs, io,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle,Emitter,Manager};
-use tokio::{sync::{Mutex,Semaphore},task::JoinHandle};
+use tokio::{sync::{Mutex,OwnedMutexGuard,Semaphore},task::JoinHandle};
 use uuid::Uuid;
 
 pub struct AppController {
-    pub runtime:Mutex<Runtime>,
+    pub runtime: Arc<Mutex<Runtime>>,
     pub probes:Semaphore,
     pub exiting:AtomicBool,
     pub exit_ready:AtomicBool,
@@ -54,7 +62,7 @@ impl SelectableGroup {
     }
 }
 impl AppController {
-    pub fn open(dir:PathBuf)->io::Result<Self>{
+    pub fn open(dir: PathBuf) -> io::Result<(Self, OwnedMutexGuard<Runtime>)> {
         #[cfg(target_os="linux")]
         {use std::os::unix::fs::DirBuilderExt;fs::DirBuilder::new().mode(0o700).recursive(true).create(&dir)?;}
         #[cfg(windows)]
@@ -63,7 +71,39 @@ impl AppController {
         aurelix_shared::diag::set_enabled(prefs.debug_log);
         diag_info!("app","opened controller data_dir={} debug_log={}",dir.display(),prefs.debug_log);
         let process=MihomoProcessManager::new(dir.join(process::CORE_PID_FILE));
-        Ok(Self{runtime:Mutex::new(Runtime{state:DesktopState{prefs,running:false,busy:false,system_proxy:false,tun:false,helper_installed:false,recovered_proxy:false,active_plan_name:None},dir,process,watchdog:Default::default(),kernel:None,watch_connections:false,streams:Vec::new(),connections:None,authenticated:false,account_id:None,last_focus:None,proxy_groups:Vec::new(),selection_revision:0}),probes:Semaphore::new(8),exiting:AtomicBool::new(false),exit_ready:AtomicBool::new(false)})
+        let runtime = Arc::new(Mutex::new(Runtime {
+            state: DesktopState {
+                prefs,
+                running: false,
+                busy: false,
+                system_proxy: false,
+                tun: false,
+                helper_installed: false,
+                recovered_proxy: false,
+                active_plan_name: None,
+            },
+            dir,
+            process,
+            watchdog: Default::default(),
+            kernel: None,
+            watch_connections: false,
+            streams: Vec::new(),
+            connections: None,
+            authenticated: false,
+            account_id: None,
+            last_focus: None,
+            proxy_groups: Vec::new(),
+            selection_revision: 0,
+        }));
+        // Reserve the first Runtime access before IPC or the tray can acquire it.
+        let recovery = runtime.clone().try_lock_owned().expect("new runtime is unlocked");
+        let controller = Self {
+            runtime,
+            probes: Semaphore::new(8),
+            exiting: AtomicBool::new(false),
+            exit_ready: AtomicBool::new(false),
+        };
+        Ok((controller, recovery))
     }
     pub fn available(&self)->Result<(),AppNotice>{
         if self.exiting.load(Ordering::Acquire){Err(AppNotice::KernelNotReady)}else{Ok(())}
@@ -74,7 +114,11 @@ impl Runtime {
         let _=app.emit("state-changed",self.state.clone());
         crate::tray::refresh(app,self);
     }
-    pub async fn recover(&mut self,app:&AppHandle)->Result<(),AppNotice>{
+    pub async fn recover(&mut self) -> Result<(), AppNotice> {
+        if self.kernel.is_some() || self.state.running || self.state.system_proxy || self.state.tun {
+            diag_info!("recover", "skipping startup recovery while networking is active");
+            return Ok(());
+        }
         let _lock=aurelix_watchdog::recovery_lock(&self.dir).map_err(|error| {
             diag_error!("recover", "wait for previous watchdog failed: {error}");
             AppNotice::KernelUnavailable
@@ -86,20 +130,12 @@ impl Runtime {
             (||->io::Result<()>{process::recover_records(&self.dir,&platform::sidecar()?,&self.dir.join("runtime.yaml"))})()
                 .map_err(|e|{diag_error!("recover","orphan kernel recovery failed: {e}");AppNotice::KernelUnavailable})
         }else{Ok(())};
-        let mut helper_result=Ok(());
-        match Helper::call(Request::Status).await{
-            Ok(status)=>{
-                self.state.helper_installed=true;
-                if status["running"].as_bool()==Some(true){
-                    diag_info!("recover","stopping orphan helper kernel");
-                    let stop=if status["crashRecovery"].as_bool()==Some(true){Request::StopCore}else{Request::StopLegacyCore};
-                    helper_result=Helper::call(stop).await.map(|_|());
-                }
-            }
-            Err(err)=>{diag_info!("recover","helper status unavailable during startup recovery: {err:?}");}
+        // Status reaps dead owners in the current Helper. A running core can have a live owner.
+        match Helper::call(Request::Status).await {
+            Ok(_) => self.state.helper_installed = true,
+            Err(error) => diag_info!("recover", "helper status unavailable during startup recovery: {error:?}"),
         }
-        self.publish(app);
-        restore.and(process).and(helper_result)
+        restore.and(process)
     }
     fn profile_path(&self,id:Uuid)->PathBuf{self.dir.join(format!("profile-{id}.json"))}
     pub fn profile(&self,id:Uuid)->Result<Profile,AppNotice>{
@@ -454,6 +490,9 @@ impl Runtime {
                 Err(e)=>Err(e),
             };
             if let Err(error)=policy{
+                if !is_connection_policy_rejection(&error) {
+                    return Err(error);
+                }
                 diag_warn!("policy","disconnecting plan {active_id:?} after eligibility review: {error:?}");
                 let cleanup=self.stop(app).await;
                 let _=app.emit("notice",&error);
@@ -610,3 +649,54 @@ impl Runtime {
     }
 }
 fn decode<T:serde::de::DeserializeOwned>(v:Value)->Result<T,AppNotice>{serde_json::from_value(v).map_err(|e|{diag_error!("decode","failed to deserialize DTO {}: {e}",std::any::type_name::<T>());AppNotice::NetworkError{detail:String::new()}})}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_access_waits_for_startup_recovery_guard() {
+        use std::{future::Future, task::{Context, Waker}};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (controller, recovery) = AppController::open(dir.path().to_path_buf()).unwrap();
+        let mut access = std::pin::pin!(controller.runtime.lock());
+        let mut context = Context::from_waker(Waker::noop());
+
+        assert!(access.as_mut().poll(&mut context).is_pending());
+        drop(recovery);
+        assert!(access.as_mut().poll(&mut context).is_ready());
+    }
+
+    #[test]
+    fn recovery_leaves_live_and_partially_started_connections_untouched() {
+        tauri::async_runtime::block_on(async {
+            for (kernel, running, system_proxy, tun) in [
+                (Some(Kernel::Helper), true, true, true),
+                (Some(Kernel::Helper), false, false, false),
+                (None, true, false, false),
+                (None, false, true, false),
+                (None, false, false, true),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let (_, mut runtime) = AppController::open(dir.path().to_path_buf()).unwrap();
+                let snapshot = dir.path().join("proxy_snapshot.json");
+                fs::write(&snapshot, b"active snapshot").unwrap();
+                let has_kernel = kernel.is_some();
+                runtime.kernel = kernel;
+                runtime.state.running = running;
+                runtime.state.system_proxy = system_proxy;
+                runtime.state.tun = tun;
+
+                runtime.recover().await.unwrap();
+
+                assert!(!dir.path().join("watchdog.lock").exists());
+                assert_eq!(fs::read(&snapshot).unwrap(), b"active snapshot");
+                assert_eq!(runtime.kernel.is_some(), has_kernel);
+                assert_eq!(runtime.state.running, running);
+                assert_eq!(runtime.state.system_proxy, system_proxy);
+                assert_eq!(runtime.state.tun, tun);
+            }
+        });
+    }
+}

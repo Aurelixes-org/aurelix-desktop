@@ -229,15 +229,16 @@ pub async fn helper_install(
     install: bool,
 ) -> Result<(), AppNotice> {
     controller.available()?;
+    {
+        let mut runtime = controller.runtime.lock().await;
+        controller.available()?;
+        if !install && runtime.state.tun {
+            runtime.stop(&app).await?;
+        }
+    }
     if install {
         HelperServiceManager::install(crate::platform::geodata_dir(&app)).await?;
     } else {
-        {
-            let mut runtime = controller.runtime.lock().await;
-            if runtime.state.tun {
-                runtime.stop(&app).await?;
-            }
-        }
         HelperServiceManager::uninstall().await?;
     }
     let mut runtime = controller.runtime.lock().await;
