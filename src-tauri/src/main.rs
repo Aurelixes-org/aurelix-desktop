@@ -66,7 +66,6 @@ fn main() {
             commands::autostart,
             commands::check_update,
             commands::install_update,
-            commands::open_data_dir,
             commands::tray_labels,
             commands::frontend_log,
             commands::quit,

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ArrowLeftRight, Pause, Play, Search, Trash2, X } from "lucide-react";
@@ -17,24 +18,24 @@ import {
 
 const ROW_HEIGHT = 56;
 const OVERSCAN = 6;
+const CHART_WIDTH = 250;
+const CHART_HEIGHT = 56;
+const CHART_PADDING = 6;
+const CHART_PLOT_WIDTH = CHART_WIDTH - 2 * CHART_PADDING;
+const CHART_BASELINE = CHART_HEIGHT - CHART_PADDING;
+const sampleTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+  numberingSystem: "latn",
+});
 
 function connectionHost(conn: Connection): string {
   const host = conn.metadata.host || conn.metadata.destinationIP || "—";
   return conn.metadata.destinationPort
     ? `${host}:${conn.metadata.destinationPort}`
     : host;
-}
-
-function buildPolyline(values: number[], maxVal: number, width: number, height: number): string {
-  if (values.length < 2) return "";
-  const step = width / Math.max(1, values.length - 1);
-  return values
-    .map((v, i) => {
-      const x = (i * step).toFixed(1);
-      const y = (height - (Math.min(v, maxVal) / maxVal) * (height - 4) - 2).toFixed(1);
-      return `${x},${y}`;
-    })
-    .join(" ");
 }
 
 function TrafficSparklineHeader({
@@ -48,14 +49,35 @@ function TrafficSparklineHeader({
 }) {
   const { t, locale } = useCopy();
   const { up, down, history } = useTraffic();
+  const gradientId = useId();
+  const [hover, setHover] = useState<{ fraction: number; top: number; right: number } | null>(null);
 
-  const samples = history.length >= 2 ? history : [{ up: 0, down: 0 }, { up, down }];
-  const maxVal = Math.max(
-    1024,
-    ...samples.map((s) => Math.max(s.up, s.down)),
-  );
-  const downPoints = buildPolyline(samples.map((s) => s.down), maxVal, 260, 46);
-  const upPoints = buildPolyline(samples.map((s) => s.up), maxVal, 260, 46);
+  useEffect(() => {
+    const clearHover = () => setHover(null);
+    window.addEventListener("resize", clearHover);
+    return () => window.removeEventListener("resize", clearHover);
+  }, []);
+
+  const hasLine = history.length >= 2;
+  const maxValue = Math.max(1024, ...history.map((sample) => Math.max(sample.up, sample.down)));
+  const pointX = (index: number) => CHART_PADDING + index * CHART_PLOT_WIDTH / Math.max(1, history.length - 1);
+  const pointY = (rate: number) => CHART_BASELINE - Math.max(0, rate) / maxValue * (CHART_BASELINE - CHART_PADDING);
+  const downPoints = history.map((sample, index) => `${pointX(index)},${pointY(sample.down)}`).join(" ");
+  const upPoints = history.map((sample, index) => `${pointX(index)},${pointY(sample.up)}`).join(" ");
+  const areaBase = `${CHART_WIDTH - CHART_PADDING},${CHART_BASELINE} ${CHART_PADDING},${CHART_BASELINE}`;
+  const hoveredIndex = hover && hasLine ? Math.round(hover.fraction * (history.length - 1)) : 0;
+  const sample = hover && hasLine ? history[hoveredIndex] : undefined;
+
+  function trackPointer(event: PointerEvent<SVGSVGElement>) {
+    if (event.pointerType === "touch") return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * CHART_WIDTH / rect.width;
+    setHover({
+      fraction: Math.min(1, Math.max(0, (x - CHART_PADDING) / CHART_PLOT_WIDTH)),
+      top: rect.top - 4,
+      right: window.innerWidth - rect.right,
+    });
+  }
 
   return (
     <Panel className="sparkline-header">
@@ -82,13 +104,44 @@ function TrafficSparklineHeader({
       </div>
       <svg
         className="sparkline-svg"
-        viewBox="0 0 260 46"
-        preserveAspectRatio="none"
+        viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
         aria-hidden="true"
+        onPointerEnter={trackPointer}
+        onPointerMove={trackPointer}
+        onPointerLeave={() => setHover(null)}
+        onPointerCancel={() => setHover(null)}
       >
-        <polyline className="spark-down" points={downPoints} />
-        <polyline className="spark-up" points={upPoints} />
+        <defs>
+          <linearGradient id={`${gradientId}-down`} className="spark-down" x2="0" y2="1" gradientUnits="objectBoundingBox">
+            <stop stopColor="currentColor" stopOpacity="0.16" />
+            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id={`${gradientId}-up`} className="spark-up" x2="0" y2="1" gradientUnits="objectBoundingBox">
+            <stop stopColor="currentColor" stopOpacity="0.12" />
+            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <line className="sparkline-grid" x1={CHART_PADDING} x2={CHART_WIDTH - CHART_PADDING} y1={CHART_HEIGHT / 2} y2={CHART_HEIGHT / 2} />
+        {hasLine && <>
+          <polygon points={`${downPoints} ${areaBase}`} fill={`url(#${gradientId}-down)`} />
+          <polygon points={`${upPoints} ${areaBase}`} fill={`url(#${gradientId}-up)`} />
+          <polyline className="spark-down" points={downPoints} />
+          <polyline className="spark-up" points={upPoints} />
+        </>}
+        {sample && <g className="sparkline-hover" transform={`translate(${pointX(hoveredIndex)} 0)`}>
+          <line className="sparkline-crosshair" y1={CHART_PADDING - 2} y2={CHART_BASELINE + 2} />
+          <circle className="spark-down" cy={pointY(sample.down)} r={sample.down === sample.up ? 4.5 : 2.75} />
+          <circle className="spark-up" cy={pointY(sample.up)} r={sample.down === sample.up ? 1.75 : 2.75} />
+        </g>}
       </svg>
+      {hover && sample && createPortal(
+        <div className="sparkline-tooltip mono" style={{ top: hover.top, right: hover.right }}>
+          <time dateTime={new Date(sample.at).toISOString()}>{sampleTime.format(sample.at)}</time>
+          <span className="spark-down">↓ {bytes(sample.down, locale)}/s</span>
+          <span className="spark-up">↑ {bytes(sample.up, locale)}/s</span>
+        </div>,
+        document.body,
+      )}
     </Panel>
   );
 }

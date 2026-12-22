@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_shell::ShellExt;
 use uuid::Uuid;
 
 #[derive(Clone, Serialize)]
@@ -23,7 +22,6 @@ use uuid::Uuid;
 pub struct UpdateInfo {
     pub available: bool,
     pub version: Option<String>,
-    pub notes: Option<String>,
 }
 
 #[tauri::command]
@@ -305,7 +303,6 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
             UpdateInfo {
                 available: true,
                 version: Some(u.version),
-                notes: u.body,
             }
         }
         None => {
@@ -313,7 +310,6 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
             UpdateInfo {
                 available: false,
                 version: None,
-                notes: None,
             }
         }
     })
@@ -322,24 +318,6 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateInfo, AppNotice> {
 #[tauri::command]
 pub async fn install_update(app: AppHandle, controller: State<'_, AppController>) -> Result<(), AppNotice> {
     crate::updater::install(&app, &controller).await
-}
-
-#[tauri::command]
-pub async fn open_data_dir(
-    app: AppHandle,
-    controller: State<'_, AppController>,
-) -> Result<(), AppNotice> {
-    let dir = {
-        let runtime = controller.runtime.lock().await;
-        runtime.dir.clone()
-    };
-    #[allow(deprecated)]
-    app.shell()
-        .open(dir.to_string_lossy().as_ref(), None)
-        .map_err(|e| {
-            diag_error!("cmd:open_data_dir", "failed to open {}: {e}", dir.display());
-            AppNotice::KernelUnavailable
-        })
 }
 
 #[tauri::command]

@@ -18,15 +18,16 @@ interface ProxySelection {planId:string;group:string;node:string;revision:number
 interface ProxySnapshot extends ProxyList {planId:string|null;selectionRevision:number}
 interface PendingSelection {node:string;confirmedNow:string|undefined}
 export interface Traffic {up:number;down:number}
+interface TrafficSample extends Traffic {at:number}
 export interface Connection {id:string;metadata:{host?:string;destinationIP?:string;destinationPort?:string;process?:string;processPath?:string}; rule:string; chains:string[];upload:number;download:number}
 export interface Connections {connections:Connection[]|null;uploadTotal:number;downloadTotal:number}
 export interface Log {id:number;at:number;type:string;payload:string}
-export interface UpdateInfo {available:boolean;version?:string|null;notes?:string|null}
+export interface UpdateInfo {available:boolean;version:string|null}
 export interface UpdateProgress {downloaded:number;total:number|null}
 export const useApp=create<{desktop:DesktopState|null; error:unknown; upgrade:boolean; device:Device|null; banner:number; availableUpdate:UpdateInfo|null; updateProgress:UpdateProgress|null}>(()=>({desktop:null,error:null,upgrade:false,device:null,banner:0,availableUpdate:null,updateProgress:null}));
 export const useAccount=create<{account:Account|null;devices:DeviceList["devices"];authenticated:boolean;isRestoringSession:boolean}>(()=>({account:null,devices:[],authenticated:false,isRestoringSession:isTauri()}));
 export const useProxies=create<ProxyList & {pings:Record<string,number|null|"pending">}>(()=>({proxies:[],groups:[],pings:{}}));
-export const useTraffic=create<Traffic & {history:Traffic[]}>(()=>({up:0,down:0,history:[]}));
+export const useTraffic=create<Traffic & {history:TrafficSample[]}>(()=>({up:0,down:0,history:[]}));
 export const useConnections=create<Connections>(()=>({connections:[],uploadTotal:0,downloadTotal:0}));
 export const useLogs=create<{entries:Log[]}>(()=>({entries:[]}));
 let logIndex=0, generation=0, refreshSeq=0, proxySeq=0;
@@ -169,7 +170,10 @@ export function startDesktopListeners(){
    if(prior && (desktop.activePlanId!==prior.activePlanId||desktop.running!==prior.running) && useAccount.getState().account)void loadProxies().catch(report);
  }
  register<DesktopState>("state-changed",s=>{stateReceived=true;applyDesktop(s)});
- register<Traffic>("traffic-tick",s=>useTraffic.setState(prev=>({up:s.up,down:s.down,history:[...prev.history.slice(-59),{up:s.up,down:s.down}]})));
+ register<Traffic>("traffic-tick",({up,down})=>{
+  const sample={up,down,at:Date.now()};
+  useTraffic.setState(prev=>({up,down,history:[...prev.history.slice(-59),sample]}));
+ });
  register<Omit<Log,"at"|"id">>("log-entry",entry=>useLogs.setState(s=>({entries:[...s.entries.slice(-999),{...entry,at:Date.now(),id:++logIndex}]})));
  register<unknown>("account-updated",value=>{if(clientAccountSummarySchema(value) && value.user.id===useAccount.getState().account?.user.id)useAccount.setState({account:value})});
  register("proxies-updated",()=>{if(useAccount.getState().account)void loadProxies().catch(report)});

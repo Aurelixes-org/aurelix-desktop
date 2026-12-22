@@ -170,6 +170,7 @@ Starts `WS /connections` on mount and stops it on unmount:
 - **Top Header Bar (`height: 52px`)**:
   - Left: Compact stat pills (`Active N`, `Total ↓ X`, `Total ↑ Y`) + live `DOWNLOAD` / `UPLOAD` rates.
   - Right: Search input (`Search host, IP, process, or rule…`) + Danger compact button `Close All` / `全部断开`.
+- **Traffic Chart**: The curves and live rates share matching download and upload colors in each theme. Hovering snaps to the nearest sample and shows a crosshair, both rates, and the sample time (`HH:mm:ss`) in a single line above the chart.
 - **Connection List** (virtualized for smooth 1Hz updates):
   - Empty states: `Not Connected`, `No Active Connections`, or `No Matching Connections`.
   - Each row: Host/IP + port, Process name, Matched Rule pill, Proxy Chain pill, Up/Down bytes & speed (`tabular-nums`), and single-row `×` close button.
@@ -199,7 +200,7 @@ Scrollable vertical stack (`max-width: 820px`, gap `16px`, padding `18px`), with
    - **Current Account / 当前账号**: Email + Danger `Sign Out` / `退出登录` button (disconnects proxy/TUN & stops kernel before clearing keyring).
 4. **ABOUT & UPDATES / 关于与更新**:
    - **Automatically Check for Updates / 自动检查更新**: Toggle switch.
-   - Version (`Aurelix vX.Y.Z`) + `Check for Updates` / `检查更新` button + `Open Data Folder` / `打开数据目录` button.
+   - Version (`Aurelix vX.Y.Z`) and a `Check for Updates` / `检查更新` button.
 
 ---
 

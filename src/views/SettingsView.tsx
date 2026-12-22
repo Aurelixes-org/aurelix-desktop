@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { Check, Copy, FolderOpen, LogOut, RefreshCw } from "lucide-react";
+import { Check, Copy, LogOut, RefreshCw } from "lucide-react";
 import { Page, Panel, Segment, Spinner, Toggle, useAction } from "../components/common";
 import { fmt, useCopy } from "../i18n/format";
 import {
@@ -11,6 +11,7 @@ import {
   report,
   useAccount,
   useApp,
+  type UpdateInfo,
 } from "../stores/desktop";
 import { usePreferences } from "../stores/preferences";
 
@@ -76,14 +77,10 @@ export function SettingsView() {
   }
 
   async function handleCheckUpdates() {
-    const res = await command<{ available?: boolean; version?: string | null; notes?: string | null } | null>("check_update");
+    const res = await command<UpdateInfo | null>("check_update");
     if (res?.available) {
       useApp.setState({
-        availableUpdate: {
-          available: true,
-          version: res.version ?? null,
-          notes: res.notes ?? null,
-        },
+        availableUpdate: res,
         updateProgress: null,
       });
     } else {
@@ -361,25 +358,15 @@ export function SettingsView() {
               )}
             </strong>
           </div>
-          <div className="inline">
-            <button
-              type="button"
-              className="compact"
-              disabled={updateAction.busy}
-              onClick={() => void updateAction.run(handleCheckUpdates)}
-            >
-              {updateAction.busy ? <Spinner /> : <RefreshCw size={13} />}
-              <span>{t.settingsCheckUpdates}</span>
-            </button>
-            <button
-              type="button"
-              className="compact"
-              onClick={() => void command("open_data_dir").catch(report)}
-            >
-              <FolderOpen size={13} />
-              <span>{t.settingsOpenDataFolder}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="compact"
+            disabled={updateAction.busy}
+            onClick={() => void updateAction.run(handleCheckUpdates)}
+          >
+            {updateAction.busy ? <Spinner /> : <RefreshCw size={13} />}
+            <span>{t.settingsCheckUpdates}</span>
+          </button>
         </div>
       </Panel>
     </Page>

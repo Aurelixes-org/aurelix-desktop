@@ -43,8 +43,7 @@ export function UpdateDialog(){
  const [installError,setInstallError]=useState<unknown>(null);
  if(!update?.available)return null;
  const version=update.version?(update.version.startsWith("v")?update.version:`v${update.version}`):"";
- const baseMessage=fmt(t.updateDialogMessageFormat,version);
- const description=update.notes?`${baseMessage}\n\n${update.notes}`:baseMessage;
+ const description=fmt(t.updateDialogMessageFormat,version);
  const percent=progress&&progress.total&&progress.total>0?Math.min(100,Math.floor((progress.downloaded/progress.total)*100)):null;
  const close=()=>{if(!action.busy){setInstallError(null);useApp.setState({availableUpdate:null,updateProgress:null})}};
  const progressText=percent===100?t.updatePreparing:percent!==null?fmt(t.updateDownloadingFormat,percent):progress?fmt(t.updateDownloadingAmountFormat,bytes(progress.downloaded,locale)):t.updateDownloading;
