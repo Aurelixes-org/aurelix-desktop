@@ -81,6 +81,8 @@ All release artifacts are hosted on **Cloudflare R2** (not Cloudflare Pages, whi
 
 ## 5. Standard Release Procedure (SOP)
 
+Follow the Git and Release Authorization rules in [AGENTS.md](../AGENTS.md). Start this procedure only when the user explicitly authorizes a release. The push in this procedure targets `origin/release`. A push to another remote branch requires separate authorization.
+
 ### Step 1: Pre-release Checks on `main`
 ```bash
 ./scripts/sync-contracts.sh --check
@@ -90,11 +92,10 @@ node scripts/publish-release-r2.mjs --self-test
 ```
 
 ### Step 2: Bump Version in `package.json`
-Update `"version"` in `package.json` on `main` (e.g., `0.1.0` → `0.1.1`), commit, and push to `origin/main`:
+Update `"version"` in `package.json` on local `main` and commit the version bump (e.g., `0.1.0` → `0.1.1`).
 ```bash
 git add package.json
 git commit -m "chore: bump version to 0.1.1"
-git push origin main
 ```
 
 ### Step 3: Merge `main` into `release` and Push

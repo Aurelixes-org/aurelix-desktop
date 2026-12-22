@@ -9,6 +9,18 @@ This file defines the engineering rules, architectural boundaries, and workflows
   1. Investigate read-only as needed, explain the root cause / options clearly, and propose a concrete plan.
   2. **Stop and wait** for the user's explicit go-ahead (e.g., "改", "确认", "实现", "开始") before modifying any file or writing code.
 
+### Git and Release Authorization
+
+| User request | Authorized operation |
+| --- | --- |
+| `提交代码` | Create a local commit for the requested changes with a commit message. |
+| `推送代码` | Push existing commits to the specified destination or the current branch's configured upstream. |
+| `发布新版本` | Bump and commit the authorized version, then synchronize the release commit to `origin/release` to trigger the release workflow. |
+
+- Treat these as separate authorizations. Perform only the operations the user explicitly requests and the steps inherent in those operations. A release authorizes the `release` branch update. Updating any other remote branch requires its own authorization.
+- Use the latest instruction to determine the scope of pending Git or release operations. If the user follows a broader request with `提交代码`, stop after the local commit, even without the word `只`. Earlier authorization does not carry forward for the remaining operations in the broader request.
+- When the destination, version, or scope required for an operation is unclear, ask before acting. A runbook, prior release pattern, or tool suggestion cannot grant authority for an additional operation.
+
 ## 1. Project Identity & Hard Constraints
 
 - **Product**: **Aurelix Desktop** — 1:1 feature & visual parity desktop proxy client for **Windows 10/11 (x64 & arm64)** and **Linux (x64 & arm64, X11/Wayland)**, powered by the official unmodified **Mihomo** kernel.
