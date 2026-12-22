@@ -173,6 +173,7 @@ export const catalog = {
     planDevicesEmpty:
       "No devices bound to this plan yet. Connecting will bind this device automatically.",
     planStateActive: "ACTIVE",
+    planStateQuotaExhausted: "QUOTA EXHAUSTED",
     planStatePreparing: "PREPARING",
     planStateLimited: "LIMITED",
     planStatePaused: "PAUSED",
@@ -447,6 +448,7 @@ export const catalog = {
     planDevicesUnlimitedFormat: "设备 %d · 不限",
     planDevicesEmpty: "该套餐暂未绑定设备，连接时将自动绑定本机。",
     planStateActive: "生效中",
+    planStateQuotaExhausted: "流量已用尽",
     planStatePreparing: "准备中",
     planStateLimited: "受限",
     planStatePaused: "已暂停",
@@ -556,7 +558,7 @@ const notices = {
     noActivePlan:
       "当前无生效中的套餐或套餐已过期，请切换其他生效套餐或购买套餐。",
     planQuotaExhausted:
-      "当前套餐「{planName}」与流量包流量均已耗尽，请切换其他套餐或购买流量包。",
+      "套餐「{planName}」的流量已用尽，请切换其他套餐或购买流量包。",
     deviceLimitExceeded:
       "当前套餐已达设备数量上限，请先解绑旧设备或切换其他套餐。",
     deviceLimitExceededNamedLimit:
@@ -567,7 +569,7 @@ const notices = {
     autoDisconnectedAccountDisabled: "当前账号状态异常，已自动断开连接",
     autoDisconnectedPlanExpired: "当前套餐已失效或过期，已自动断开连接",
     autoDisconnectedQuotaExhausted:
-      "当前套餐「{planName}」与流量包流量已耗尽，已自动断开连接",
+      "套餐「{planName}」的流量已用尽，已自动断开连接",
     autoDisconnectedDeviceUnbound:
       "当前设备已从套餐「{planName}」解绑，已自动断开连接",
     tunHelperRequired: "增强模式需要先在设置中安装并启用系统网络服务。",
@@ -603,7 +605,7 @@ const notices = {
     noActivePlan:
       "No active plan available or your plan has expired. Please switch to an active plan or purchase one.",
     planQuotaExhausted:
-      'Data quota for "{planName}" and traffic packs is exhausted. Please switch plans or buy a traffic pack.',
+      'Data quota for "{planName}" is exhausted. Please switch plans or buy a traffic pack.',
     deviceLimitExceeded:
       "This plan has reached its device limit. Unbind an existing device or switch plans.",
     deviceLimitExceededNamedLimit:
@@ -617,7 +619,7 @@ const notices = {
     autoDisconnectedPlanExpired:
       "Disconnected automatically because your plan is inactive or expired",
     autoDisconnectedQuotaExhausted:
-      'Disconnected automatically because data quota for "{planName}" and traffic packs is exhausted',
+      'Disconnected automatically because data quota for "{planName}" is exhausted',
     autoDisconnectedDeviceUnbound:
       'Disconnected automatically because this device was unbound from "{planName}"',
     tunHelperRequired:

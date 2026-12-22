@@ -45,7 +45,7 @@ Device limits are enforced **per membership plan** (not globally at login), beca
 Executed before enabling System Proxy or TUN (when authenticated):
 1. Ensure `accountSummary` is loaded.
 2. Check `summary.user.status == "active"` → else block & emit `AppNotice::AccountDisabled`.
-3. Check `activeMembershipPlan` exists, `isActive == true`, and `expiresAt > now` → else block & emit `AppNotice::NoActivePlan`.
+3. Require a connectable membership. If the requested membership is unexpired and quota-exhausted, emit `AppNotice::PlanQuotaExhausted { planName }`. If no membership is connectable, use the first unexpired quota-exhausted membership for that notice when one exists. Other missing or inactive selections return `AppNotice::NoActivePlan`.
 4. Check data quota: if `monthlyTrafficBytes > 0`, `used >= monthlyTrafficBytes`, and `trafficAccount.balanceBytes <= 0` → block & emit `AppNotice::PlanQuotaExhausted { planName }`.
 5. Call `POST /v1/client/devices` with `{ membershipId: plan.membershipId, device: deviceMetadata }`:
    - Idempotent if this machine is already bound to `membershipId`.
@@ -69,7 +69,8 @@ To detect when an admin or the user kicks this device from the web portal while 
    - `devices(for: membershipId)` **strictly filters** `device.membershipId == membershipId` (never falls back to legacy `membershipId == nil` records).
    - Policy check disconnects if:
      - `user.status != "active"` → `AppNotice::AutoDisconnectedAccountDisabled`
-     - `plan` missing / inactive / expired → `AppNotice::AutoDisconnectedPlanExpired`
+     - Connected membership unexpired and quota-exhausted, or no connectable membership and an unexpired quota-exhausted membership exists → `AppNotice::AutoDisconnectedQuotaExhausted { planName }`
+     - Other missing / inactive / expired connected memberships → `AppNotice::AutoDisconnectedPlanExpired`
      - `plan` quota & traffic pack both exhausted → `AppNotice::AutoDisconnectedQuotaExhausted { planName }`
      - `plan.boundDeviceCount == 0 || !planDevices.any(|d| d.isCurrent)` → `AppNotice::AutoDisconnectedDeviceUnbound { planName }`
 5. **Uncancellable Policy Teardown (`disconnectDueToPolicy`)**:

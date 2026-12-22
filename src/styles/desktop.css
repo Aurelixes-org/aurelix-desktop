@@ -329,6 +329,11 @@ button.primary:hover:not(:disabled) {
   color: var(--order-status-success-foreground);
 }
 
+.badge.danger {
+  background: var(--order-status-danger-background);
+  color: var(--order-status-danger-foreground);
+}
+
 .badge.info {
   background: var(--order-status-info-background);
   border-color: rgba(100, 181, 255, 0.3);
@@ -538,6 +543,14 @@ progress::-webkit-progress-bar {
 progress::-webkit-progress-value {
   background: var(--color-accent);
   border-radius: 9999px;
+}
+
+progress.danger::-webkit-progress-value {
+  background: var(--order-status-danger-foreground);
+}
+
+progress.danger::-moz-progress-bar {
+  background: var(--order-status-danger-foreground);
 }
 
 .warning {

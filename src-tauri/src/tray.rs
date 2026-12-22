@@ -386,10 +386,9 @@ fn handle_menu_event(app: AppHandle, id: String) {
                 let mut runtime = controller.runtime.lock().await;
                 let res = if runtime.state.running {
                     runtime.stop(&app).await
-                } else if let Some(plan_id) = runtime.state.prefs.active_plan_id {
-                    runtime.connect(&app, plan_id, None, None).await
                 } else {
-                    Err(aurelix_shared::AppNotice::NoActivePlan)
+                    let plan_id = runtime.state.prefs.active_plan_id;
+                    runtime.connect(&app, plan_id, None, None).await
                 };
                 if let Err(err) = res {
                     aurelix_shared::diag_error!("tray", "toggle kernel failed: {err:?}");

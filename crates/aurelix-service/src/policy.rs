@@ -77,10 +77,11 @@ pub struct Device {
 pub struct DeviceList {
     pub devices: Vec<Device>,
 }
+
 impl Account {
     pub fn eligible(
         &self,
-        id: Uuid,
+        id: Option<Uuid>,
         now: DateTime<Utc>,
         connected: bool,
     ) -> Result<&Plan, AppNotice> {
@@ -91,15 +92,34 @@ impl Account {
                 AppNotice::AccountDisabled
             });
         }
-        let plan = self
-            .memberships
-            .iter()
-            .find(|p| p.membership_id == id && p.is_active(now))
-            .ok_or(if connected {
+        let requested = id.and_then(|id| self.memberships.iter().find(|p| p.membership_id == id));
+        let quota_notice = |plan: &Plan| {
+            let plan_name = plan.plan_name.clone();
+            if connected {
+                AppNotice::AutoDisconnectedQuotaExhausted { plan_name }
+            } else {
+                AppNotice::PlanQuotaExhausted { plan_name }
+            }
+        };
+        if let Some(plan) = requested.filter(|p| p.is_unexpired_quota_exhausted(now)) {
+            return Err(quota_notice(plan));
+        }
+        let Some(plan) = requested.filter(|p| p.is_active(now)) else {
+            if self.active_plan(None, now).is_none() {
+                if let Some(plan) = self
+                    .memberships
+                    .iter()
+                    .find(|p| p.is_unexpired_quota_exhausted(now))
+                {
+                    return Err(quota_notice(plan));
+                }
+            }
+            return Err(if connected {
                 AppNotice::AutoDisconnectedPlanExpired
             } else {
                 AppNotice::NoActivePlan
-            })?;
+            });
+        };
         let bytes = |s: Option<&str>| {
             s.unwrap_or("0")
                 .parse::<u128>()
@@ -112,12 +132,7 @@ impl Account {
             && bytes(plan.used_traffic_bytes.as_deref())? >= quota
             && bytes(self.traffic.as_ref().map(|t| t.balance_bytes.as_str()))? == 0
         {
-            let plan_name = plan.plan_name.clone();
-            return Err(if connected {
-                AppNotice::AutoDisconnectedQuotaExhausted { plan_name }
-            } else {
-                AppNotice::PlanQuotaExhausted { plan_name }
-            });
+            return Err(quota_notice(plan));
         }
         Ok(plan)
     }
@@ -139,6 +154,10 @@ impl Account {
     }
 }
 impl Plan {
+    fn is_unexpired_quota_exhausted(&self, now: DateTime<Utc>) -> bool {
+        self.status == Status::QuotaExhausted && self.expires_at.is_some_and(|at| at > now)
+    }
+
     pub fn is_active(&self, now: DateTime<Utc>) -> bool {
         let state_active = match self.service_state {
             Some(ServiceState::Active | ServiceState::Limited | ServiceState::Preparing) => true,
@@ -207,16 +226,16 @@ mod tests {
             traffic: None,
         };
         assert!(matches!(
-            account.eligible(id, Utc::now(), false),
+            account.eligible(Some(id), Utc::now(), false),
             Err(AppNotice::PlanQuotaExhausted { .. })
         ));
         account.traffic = Some(Traffic {
             balance_bytes: "1".into(),
         });
-        assert!(account.eligible(id, Utc::now(), true).is_ok());
+        assert!(account.eligible(Some(id), Utc::now(), true).is_ok());
         account.memberships[0].expires_at = Some(Utc::now());
         assert!(matches!(
-            account.eligible(id, Utc::now(), true),
+            account.eligible(Some(id), Utc::now(), true),
             Err(AppNotice::AutoDisconnectedPlanExpired)
         ));
     }
@@ -331,8 +350,8 @@ mod tests {
                 Some(now + chrono::Duration::days(1)),
             );
             assert!(account.memberships[0].is_active(now));
-            assert!(account.eligible(id, now, true).is_ok());
-            assert!(account.eligible(id, now, false).is_ok());
+            assert!(account.eligible(Some(id), now, true).is_ok());
+            assert!(account.eligible(Some(id), now, false).is_ok());
         }
 
         // serviceState present: blocked/terminal states are ineligible and trigger disconnect
@@ -350,49 +369,173 @@ mod tests {
             );
             assert!(!account.memberships[0].is_active(now));
             assert!(matches!(
-                account.eligible(id, now, true),
+                account.eligible(Some(id), now, true),
                 Err(AppNotice::AutoDisconnectedPlanExpired)
             ));
             assert!(matches!(
-                account.eligible(id, now, false),
+                account.eligible(Some(id), now, false),
                 Err(AppNotice::NoActivePlan)
             ));
         }
 
         // expiresAt <= now always disconnects even if serviceState is preparing/active
-        let (id, expired_preparing) = make_account(
-            Some(ServiceState::Preparing),
-            Status::Pending,
-            Some(now),
-        );
+        let (id, expired_preparing) =
+            make_account(Some(ServiceState::Preparing), Status::Pending, Some(now));
         assert!(!expired_preparing.memberships[0].is_active(now));
         assert!(matches!(
-            expired_preparing.eligible(id, now, true),
+            expired_preparing.eligible(Some(id), now, true),
             Err(AppNotice::AutoDisconnectedPlanExpired)
         ));
 
         // serviceState absent: fallback to status
         for status in [Status::Applied, Status::Partial, Status::Pending] {
-            let (id, account) =
-                make_account(None, status, Some(now + chrono::Duration::days(1)));
+            let (id, account) = make_account(None, status, Some(now + chrono::Duration::days(1)));
             assert!(account.memberships[0].is_active(now));
-            assert!(account.eligible(id, now, true).is_ok());
+            assert!(account.eligible(Some(id), now, true).is_ok());
         }
         for status in [
             Status::Expired,
             Status::PlanClosed,
             Status::UserDisabled,
-            Status::QuotaExhausted,
             Status::Cancelled,
             Status::Unknown,
         ] {
-            let (id, account) =
-                make_account(None, status, Some(now + chrono::Duration::days(1)));
+            let (id, account) = make_account(None, status, Some(now + chrono::Duration::days(1)));
             assert!(!account.memberships[0].is_active(now));
             assert!(matches!(
-                account.eligible(id, now, true),
+                account.eligible(Some(id), now, true),
                 Err(AppNotice::AutoDisconnectedPlanExpired)
             ));
         }
+    }
+
+    #[test]
+    fn quota_paused_plan_is_inactive_and_reports_exhaustion_before_byte_checks() {
+        let now = Utc::now();
+        let id = plan().membership_id;
+        let mut account = Account {
+            user: User {
+                status: UserStatus::Active,
+            },
+            memberships: vec![Plan {
+                status: Status::QuotaExhausted,
+                expires_at: Some(now + chrono::Duration::hours(1)),
+                used_traffic_bytes: None,
+                ..plan()
+            }],
+            traffic: Some(Traffic {
+                balance_bytes: "1".into(),
+            }),
+        };
+        let connect_notice = AppNotice::PlanQuotaExhausted {
+            plan_name: "Plan".into(),
+        };
+        let heartbeat_notice = AppNotice::AutoDisconnectedQuotaExhausted {
+            plan_name: "Plan".into(),
+        };
+        for state in [
+            Some(ServiceState::Pausing),
+            Some(ServiceState::Paused),
+            None,
+        ] {
+            account.memberships[0].service_state = state;
+            assert!(account.active_plan(Some(id), now).is_none());
+            assert_eq!(
+                account.eligible(Some(id), now, false).err(),
+                Some(connect_notice.clone())
+            );
+            assert_eq!(
+                account.eligible(None, now, false).err(),
+                Some(connect_notice.clone())
+            );
+            assert_eq!(
+                account.eligible(Some(id), now, true).err(),
+                Some(heartbeat_notice.clone())
+            );
+            assert_eq!(
+                account.eligible(Some(Uuid::from_u128(2)), now, true).err(),
+                Some(heartbeat_notice.clone())
+            );
+        }
+
+        for expires_at in [Some(now), Some(now - chrono::Duration::seconds(1)), None] {
+            account.memberships[0].expires_at = expires_at;
+            assert_eq!(
+                account.eligible(Some(id), now, false).err(),
+                Some(AppNotice::NoActivePlan)
+            );
+            assert_eq!(
+                account.eligible(Some(id), now, true).err(),
+                Some(AppNotice::AutoDisconnectedPlanExpired)
+            );
+        }
+    }
+
+    #[test]
+    fn quota_notices_follow_the_requested_plan_and_account_status() {
+        let now = Utc::now();
+        let active_id = plan().membership_id;
+        let exhausted_id = Uuid::from_u128(2);
+        let mut account = Account {
+            user: User {
+                status: UserStatus::Active,
+            },
+            memberships: vec![
+                Plan {
+                    membership_id: exhausted_id,
+                    plan_name: "Exhausted".into(),
+                    status: Status::QuotaExhausted,
+                    service_state: Some(ServiceState::Paused),
+                    expires_at: Some(now + chrono::Duration::hours(1)),
+                    ..plan()
+                },
+                Plan {
+                    used_traffic_bytes: Some("25".into()),
+                    ..plan()
+                },
+            ],
+            traffic: None,
+        };
+        assert_eq!(
+            account
+                .active_plan(Some(exhausted_id), now)
+                .map(|p| p.membership_id),
+            Some(active_id)
+        );
+        assert!(account.eligible(Some(active_id), now, true).is_ok());
+        assert_eq!(
+            account.eligible(Some(exhausted_id), now, true).err(),
+            Some(AppNotice::AutoDisconnectedQuotaExhausted {
+                plan_name: "Exhausted".into()
+            })
+        );
+        assert_eq!(
+            account.eligible(Some(Uuid::from_u128(3)), now, true).err(),
+            Some(AppNotice::AutoDisconnectedPlanExpired)
+        );
+
+        for status in [
+            Status::Expired,
+            Status::Cancelled,
+            Status::PlanClosed,
+            Status::UserDisabled,
+        ] {
+            account.memberships[0].status = status;
+            assert_eq!(
+                account.eligible(Some(exhausted_id), now, true).err(),
+                Some(AppNotice::AutoDisconnectedPlanExpired)
+            );
+        }
+
+        account.memberships[0].status = Status::QuotaExhausted;
+        account.user.status = UserStatus::Disabled;
+        assert_eq!(
+            account.eligible(None, now, false).err(),
+            Some(AppNotice::AccountDisabled)
+        );
+        assert_eq!(
+            account.eligible(Some(exhausted_id), now, true).err(),
+            Some(AppNotice::AutoDisconnectedAccountDisabled)
+        );
     }
 }

@@ -109,16 +109,17 @@ Top bar: Page title (`Overview` / `概览`). Scrollable stack (`max-width: 920px
    - Header: `ACCOUNT` / `账号信息` + compact `Refresh` / `刷新` button (with spinner; after refreshing, immediately runs `evaluateActiveConnectionPolicyNow()` if connected).
    - User email + status pill (`ACTIVE` / `正常`) + monospaced `User ID: <id>`.
    - 3-column metadata strip:
-     - `Bound Devices` / `已绑定设备`: count of unique physical devices (`hwid` deduplicated) bound to currently active memberships (`membershipId != null` and in active memberships)
+     - `Bound Devices` / `已绑定设备` counts unique devices by `hwid` across the memberships shown in the plan tab, using only matching membership IDs.
      - `Current Device` / `当前设备`: machine hostname
      - `Credential` / `订阅凭证`: `Active` / `已就绪` (or `Not Issued` / `未签发`)
 4. **Plan & Traffic Card**:
    - Header row:
      - Left: Segmented Tabs: `Active Plans (N)` / `生效套餐 (N)` and `Traffic Packs (M)` / `已购流量包 (M)`.
      - Right: Secondary CTA pill `Purchase Plan` / `购买套餐` (or `Buy Traffic Pack` / `购买流量包` on packs tab) → opens `AURELIX_PRICING_URL` (`https://portal.aurelixes.com/pricing`).
-   - **Active Plans Tab** (shows only active plans, never expired/cancelled clutter):
-     - Empty state with friendly copy & purchase button if 0 active plans.
-     - For each active plan card:
+   - **Active Plans Tab** includes connectable plans and unexpired plans with `status = quota-exhausted`. Expired, cancelled, closed, and user-disabled plans are excluded.
+     - The tab count and empty state use the memberships shown in the list.
+     - Unexpired quota-exhausted cards show a danger badge and a full danger progress bar. Their primary action opens the pricing page to buy a traffic pack.
+     - For each connectable plan card:
        - Title row: Plan Name + `ACTIVE` / `生效中` badge + `SYNCED` / `已同步` badge (if currently active profile) + Right button: `Re-sync` / `重新同步` (or `Sync & Apply` / `同步并应用`) with spinning `Syncing…` → checkmark `Synced` feedback for 1.8s.
        - Metadata row: Shared/Dedicated · Subscription/One-time · Start date · Expiry date (locale-formatted).
        - Traffic Progress Bar: Left-to-right fill (`used / total`), `Used X GB / Y GB` on left, `↑ A GB  ↓ B GB` on right.

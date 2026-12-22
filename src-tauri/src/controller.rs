@@ -168,12 +168,13 @@ impl Runtime {
         error
     }
 
-    async fn eligible(&mut self,app:&AppHandle,id:Uuid)->Result<String,AppNotice>{
-        diag_info!("policy","checking eligibility and binding device for plan {id}");
+    async fn eligible(&mut self,app:&AppHandle,id:Option<Uuid>)->Result<(Uuid,String),AppNotice>{
+        diag_info!("policy","checking eligibility and binding device for plan {id:?}");
         let auth=app.state::<Auth>();
         let data=auth.session.account_summary().await?;
         let summary:Account=decode(data)?;
-        let name=summary.eligible(id,Utc::now(),false)?.plan_name.clone();
+        let plan=summary.eligible(id,Utc::now(),false)?;
+        let id=plan.membership_id;
         let device=DeviceMetadata::local()?;
         let bound=auth.session.bind_device(id,device.clone()).await?;
         let row:Device=decode(bound["device"].clone())?;
@@ -182,20 +183,20 @@ impl Runtime {
             return Err(AppNotice::PlanInactive)
         }
         self.authenticated=true;
-        Ok(name)
+        Ok((id,plan.plan_name.clone()))
     }
-    pub async fn connect(&mut self,app:&AppHandle,id:Uuid,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
-        diag_info!("connect","connect requested plan={id} tun={tun:?} system_proxy={system:?}");
+    pub async fn connect(&mut self,app:&AppHandle,id:Option<Uuid>,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
+        diag_info!("connect","connect requested plan={id:?} tun={tun:?} system_proxy={system:?}");
         self.state.busy=true;self.publish(app);
         let result=self.connect_inner(app,id,tun,system).await;
         self.state.busy=false;
         self.publish(app);
         if let Err(e)=result{return Err(self.handle_error(app,e).await)}
-        diag_info!("connect","connected successfully plan={id}");
+        diag_info!("connect","connected successfully plan={id:?}");
         Ok(())
     }
-    async fn connect_inner(&mut self,app:&AppHandle,id:Uuid,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
-        let name=self.eligible(app,id).await?;
+    async fn connect_inner(&mut self,app:&AppHandle,id:Option<Uuid>,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
+        let (id,name)=self.eligible(app,id).await?;
         let auth=app.state::<Auth>();
         ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
         let profile=self.profile(id)?;
@@ -335,8 +336,7 @@ impl Runtime {
         }
         let toggle=changes.tun.is_some() || changes.system_proxy.is_some();
         if toggle && !self.state.running && (changes.tun==Some(true)||changes.system_proxy==Some(true)){
-            let id=next.active_plan_id.ok_or(AppNotice::NoActivePlan)?;
-            return self.connect(app,id,Some(next.preferred_tun),Some(next.preferred_system_proxy)).await;
+            return self.connect(app,next.active_plan_id,Some(next.preferred_tun),Some(next.preferred_system_proxy)).await;
         }
         if changes.tun==Some(true) || changes.system_proxy==Some(true) { self.arm_watchdog()?; }
         let mut loaded_mode = false;
@@ -412,7 +412,10 @@ impl Runtime {
     pub async fn sync(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
         let auth=app.state::<Auth>();
         let mut plan_name=None;
-        if self.state.running && self.state.prefs.active_plan_id!=Some(id){plan_name=Some(self.eligible(app,id).await?);}
+        if self.state.running && self.state.prefs.active_plan_id!=Some(id){
+            let (_, name)=self.eligible(app,Some(id)).await?;
+            plan_name=Some(name);
+        }
         let changed=ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
         let profile=self.profile(id)?;
         if changed || self.state.prefs.active_plan_id!=Some(id){
@@ -441,21 +444,23 @@ impl Runtime {
         self.account_id=account_id;
         self.authenticated=true;
         let now=Utc::now();
-        if let Some(id)=self.state.prefs.active_plan_id{
-            if self.state.running {
-                let policy=match account.eligible(id,now,true){
-                    Ok(plan)=>{
-                        let raw=match auth.session.devices().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
-                        let devices:DeviceList=decode(raw)?;plan.check_device(&devices.devices)
-                    }
-                    Err(e)=>Err(e),
-                };
-                if let Err(error)=policy{
-                    let cleanup=self.stop(app).await;
-                    let _=app.emit("notice",&error);
-                    cleanup?;
+        let active_id=self.state.prefs.active_plan_id;
+        if self.state.running {
+            let policy=match account.eligible(active_id,now,true){
+                Ok(plan)=>{
+                    let raw=match auth.session.devices().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
+                    let devices:DeviceList=decode(raw)?;plan.check_device(&devices.devices)
                 }
+                Err(e)=>Err(e),
+            };
+            if let Err(error)=policy{
+                diag_warn!("policy","disconnecting plan {active_id:?} after eligibility review: {error:?}");
+                let cleanup=self.stop(app).await;
+                let _=app.emit("notice",&error);
+                cleanup?;
             }
+        }
+        if let Some(id)=active_id{
             let plan=account.memberships.iter().find(|p|p.membership_id==id);
             self.state.active_plan_name=plan.map(|p|p.plan_name.clone());
             if plan.is_none() && !self.state.running {

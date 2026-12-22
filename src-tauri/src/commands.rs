@@ -51,7 +51,7 @@ pub async fn devices(auth: State<'_, Auth>) -> Result<Value, AppNotice> {
 pub async fn connect(
     app: AppHandle,
     controller: State<'_, AppController>,
-    id: Uuid,
+    id: Option<Uuid>,
     tun: Option<bool>,
     system_proxy: Option<bool>,
 ) -> Result<(), AppNotice> {
