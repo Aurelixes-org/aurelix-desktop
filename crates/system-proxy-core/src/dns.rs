@@ -8,7 +8,14 @@ pub const TUN_DNS_IP: &str = "198.18.0.2";
 
 #[cfg(any(windows, target_os = "linux"))]
 fn output(program: &str, args: &[&str]) -> io::Result<String> {
-    let output = Command::new(program).args(args).output()?;
+    let mut command = Command::new(program);
+    command.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let output = command.output()?;
     if !output.status.success() {
         return Err(io::Error::other(output.status.to_string()));
     }

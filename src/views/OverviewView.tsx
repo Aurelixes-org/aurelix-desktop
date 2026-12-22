@@ -32,7 +32,7 @@ function Hero({plans}:{plans:Plan[]}){
   if(!id)return command("connect",{id:null});
   if(tun===true)await command("helper_install",{install:true});
   if(tun!==undefined)await preferences({onboarded:true});
-  await command("connect",{id,...(tun===undefined?{}:{tun,systemProxy:!tun})});
+  await command("connect",{id,...(tun===undefined?{}:{tun,systemProxy:true})});
  }
  const runMain=(work:()=>Promise<unknown>)=>{void action.run(work)};
  const runSub=(work:()=>Promise<unknown>)=>{void subAction.run(work)};

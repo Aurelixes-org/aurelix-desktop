@@ -6,10 +6,11 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     io,
     net::{Ipv4Addr, SocketAddrV4, UdpSocket},
-    process::Command,
     str::FromStr,
     time::{Duration, Instant},
 };
+#[cfg(target_os = "linux")]
+use std::process::Command;
 
 pub struct DirectNodeLatencyProber {
     #[cfg(target_os = "linux")]
@@ -47,11 +48,7 @@ impl DirectNodeLatencyProber {
         }
         #[cfg(windows)]
         {
-            let cmd=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","$physical = @(Get-NetAdapter -Physical | Where-Object Status -eq Up | Select-Object -ExpandProperty ifIndex); Get-NetRoute -AddressFamily IPv4 -DestinationPrefix 0.0.0.0/0 | Where-Object { $physical -contains $_.ifIndex } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 -ExpandProperty ifIndex"]).output()?;
-            let index = String::from_utf8_lossy(&cmd.stdout)
-                .trim()
-                .parse()
-                .map_err(|_| io::ErrorKind::NetworkUnreachable)?;
+            let index = discover_windows_physical_interface()?;
             Ok(Self { index })
         }
     }
@@ -157,4 +154,106 @@ impl DirectNodeLatencyProber {
         )?;
         Ok(start.elapsed())
     }
+}
+
+#[cfg(windows)]
+fn discover_windows_physical_interface() -> io::Result<std::num::NonZeroU32> {
+    use std::collections::HashSet;
+    use std::ptr;
+    use windows_sys::Win32::NetworkManagement::{
+        IpHelper::{
+            FreeMibTable, GetIfTable2, GetIpForwardTable2, GetIpInterfaceEntry,
+            InitializeIpInterfaceEntry, MIB_IF_TABLE2, MIB_IF_TYPE_LOOPBACK,
+            MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW,
+        },
+        Ndis::IfOperStatusUp,
+    };
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+
+    const IF_TYPE_TUNNEL: u32 = 131;
+    const FLAG_HARDWARE_INTERFACE: u8 = 0x01;
+    const FLAG_FILTER_INTERFACE: u8 = 0x02;
+
+    struct MibTableGuard<T>(*mut T);
+    impl<T> Drop for MibTableGuard<T> {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { FreeMibTable(self.0.cast()) };
+            }
+        }
+    }
+
+    let mut if_table_ptr: *mut MIB_IF_TABLE2 = ptr::null_mut();
+    let status = unsafe { GetIfTable2(&mut if_table_ptr) };
+    if status != 0 || if_table_ptr.is_null() {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let _if_guard = MibTableGuard(if_table_ptr);
+
+    let mut physical_indices = HashSet::new();
+    let if_count = unsafe { (*if_table_ptr).NumEntries as usize };
+    let if_rows = unsafe {
+        std::slice::from_raw_parts(ptr::addr_of!((*if_table_ptr).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2>(), if_count)
+    };
+    for row in if_rows {
+        let flags = row.InterfaceAndOperStatusFlags._bitfield;
+        let is_hardware = (flags & FLAG_HARDWARE_INTERFACE) != 0;
+        let is_filter = (flags & FLAG_FILTER_INTERFACE) != 0;
+        if row.OperStatus == IfOperStatusUp
+            && is_hardware
+            && !is_filter
+            && row.Type != MIB_IF_TYPE_LOOPBACK
+            && row.Type != IF_TYPE_TUNNEL
+            && row.InterfaceIndex != 0
+        {
+            physical_indices.insert(row.InterfaceIndex);
+        }
+    }
+
+    if physical_indices.is_empty() {
+        return Err(io::ErrorKind::NetworkUnreachable.into());
+    }
+
+    let mut route_table_ptr: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
+    let status = unsafe { GetIpForwardTable2(AF_INET, &mut route_table_ptr) };
+    if status != 0 || route_table_ptr.is_null() {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let _route_guard = MibTableGuard(route_table_ptr);
+
+    let route_count = unsafe { (*route_table_ptr).NumEntries as usize };
+    let route_rows = unsafe {
+        std::slice::from_raw_parts(ptr::addr_of!((*route_table_ptr).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2>(), route_count)
+    };
+
+    let mut best: Option<(u32, std::num::NonZeroU32)> = None;
+    for route in route_rows {
+        if route.DestinationPrefix.PrefixLength != 0 {
+            continue;
+        }
+        let dest_addr = unsafe { route.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr };
+        if dest_addr != 0 || !physical_indices.contains(&route.InterfaceIndex) {
+            continue;
+        }
+        let Some(index) = std::num::NonZeroU32::new(route.InterfaceIndex) else {
+            continue;
+        };
+
+        let mut iface_row = MIB_IPINTERFACE_ROW::default();
+        unsafe { InitializeIpInterfaceEntry(&mut iface_row) };
+        iface_row.Family = AF_INET;
+        iface_row.InterfaceLuid = route.InterfaceLuid;
+        let iface_metric = if unsafe { GetIpInterfaceEntry(&mut iface_row) } == 0 {
+            iface_row.Metric
+        } else {
+            0
+        };
+        let total_metric = route.Metric.saturating_add(iface_metric);
+        if best.is_none_or(|(best_metric, _)| total_metric < best_metric) {
+            best = Some((total_metric, index));
+        }
+    }
+
+    best.map(|(_, index)| index)
+        .ok_or_else(|| io::ErrorKind::NetworkUnreachable.into())
 }

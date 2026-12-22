@@ -79,9 +79,13 @@ fn primary_adapter_guid() -> io::Result<Uuid> {
         $r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1; \
         $nic = Get-NetAdapter -InterfaceIndex $r.InterfaceIndex; \
         $nic.InterfaceGuid";
-    let out = Command::new("powershell.exe")
-        .args(["-NonInteractive", "-NoProfile", "-Command", script])
-        .output()?;
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NonInteractive", "-NoProfile", "-Command", script]);
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let out = cmd.output()?;
     if !out.status.success() {
         return Err(io::Error::other(format!(
             "primary adapter lookup failed: {}",
