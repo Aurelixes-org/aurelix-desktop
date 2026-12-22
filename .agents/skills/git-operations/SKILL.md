@@ -15,3 +15,4 @@ Apply the [repository authorization rules](../../../AGENTS.md#authorization). Tr
 | Stash | Save, apply, pop, or drop only the requested worktree changes or stash entries. |
 
 Check the branch, worktree, index, and the relevant refs before acting. Preserve unrelated changes and confirm the resulting commit, ref, or stash state afterward. Before committing generated contract changes, run `./scripts/sync-contracts.sh --check`.
+Never waiting for the results of the version release.
