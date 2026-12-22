@@ -4,6 +4,10 @@ use std::{io::Write, path::Path, process::Command};
 use tauri::{utils::config::BundleType, utils::platform::bundle_type, AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
+const INSTALLER_DIR_PREFIX: &str = "Aurelix-update-";
+#[cfg(target_os = "linux")]
+const DEB_UPDATE_MARKER: &str = ".aurelix-deb-version";
+
 #[derive(Clone, Copy)]
 enum Package {
     #[cfg(target_os = "linux")]
@@ -176,19 +180,17 @@ async fn handoff(
     version: &str,
     bytes: &[u8],
 ) -> Result<(), AppNotice> {
-    // Ubuntu's confined App Center needs to read the verified local file from Downloads.
     #[cfg(target_os = "linux")]
-    let directory = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")));
+    let directory = installer_downloads(app);
     #[cfg(windows)]
     let directory = app.path().app_cache_dir();
     let directory = directory.map_err(|error| update_error("resolve installer storage", error))?;
     let staged = (|| -> std::io::Result<_> {
         std::fs::create_dir_all(&directory)?;
+        #[cfg(target_os = "linux")]
+        let directory = directory.canonicalize()?;
         let folder = tempfile::Builder::new()
-            .prefix("Aurelix-update-")
+            .prefix(INSTALLER_DIR_PREFIX)
             .tempdir_in(directory)?;
         let path = folder
             .path()
@@ -196,6 +198,10 @@ async fn handoff(
         let mut file = std::fs::File::create_new(&path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        #[cfg(target_os = "linux")]
+        if matches!(package, Package::Deb) {
+            std::fs::write(folder.path().join(DEB_UPDATE_MARKER), version)?;
+        }
         Ok((folder, path))
     })()
     .map_err(|error| update_error("save verified installer", error))?;
@@ -215,7 +221,11 @@ async fn handoff(
         .map_err(|error| update_error("open system installer", error))?;
     // The graphical installer can open the file asynchronously after this app exits.
     let installer_dir = folder.keep();
-    diag_info!("updater", "handed off verified installer from {}", installer_dir.display());
+    diag_info!(
+        "updater",
+        "handed off verified installer from {}",
+        installer_dir.display()
+    );
     tauri::async_runtime::spawn_blocking(move || match child.wait() {
         Ok(status) if !status.success() => {
             diag_info!("updater", "system installer exited with {status}")
@@ -245,14 +255,91 @@ fn system_installer(package: Package, path: &Path) -> Option<Command> {
         if let Some(argument) = argument {
             installer.arg(argument);
         }
-        if program == "/snap/bin/snap-store" {
-            installer.arg(url::Url::from_file_path(path).ok()?.as_str());
-        } else {
-            installer.arg(path);
-        }
+        installer.arg(path);
         return Some(installer);
     }
     None
+}
+
+#[cfg(target_os = "linux")]
+fn installer_downloads(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
+    // Ubuntu's confined App Center needs to read the verified local file from Downloads.
+    app.path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
+}
+
+#[cfg(target_os = "linux")]
+pub fn cleanup_completed_deb_updates(app: &AppHandle) {
+    if !matches!(bundle_type(), Some(BundleType::Deb)) {
+        return;
+    }
+    let result = installer_downloads(app)
+        .and_then(|dir| cleanup_deb_updates(&dir, app.package_info()).map_err(tauri::Error::from));
+    if let Err(error) = result {
+        diag_error!("updater", "scan completed DEB updates failed: {error}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn cleanup_deb_updates(downloads: &Path, installed: &tauri::PackageInfo) -> std::io::Result<()> {
+    use std::{fs, io::ErrorKind};
+
+    let entries = match fs::read_dir(downloads) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    for entry in entries {
+        let result = (|| -> std::io::Result<()> {
+            let entry = entry?;
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(INSTALLER_DIR_PREFIX)
+                || !entry.file_type()?.is_dir()
+            {
+                return Ok(());
+            }
+
+            let folder = entry.path();
+            let marker = folder.join(DEB_UPDATE_MARKER);
+            match fs::symlink_metadata(&marker) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+            }
+            let version = fs::read_to_string(&marker)?;
+            let target = version
+                .parse()
+                .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+            if installed.version < target {
+                return Ok(());
+            }
+
+            let package = folder.join(format!("Aurelix-{version}.deb"));
+            match fs::remove_file(&package) {
+                Ok(()) => diag_info!(
+                    "updater",
+                    "removed completed DEB update {}",
+                    package.display()
+                ),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            fs::remove_file(marker)?;
+            match fs::remove_dir(folder) {
+                Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => Ok(()),
+                result => result,
+            }
+        })();
+        if let Err(error) = result {
+            diag_error!("updater", "clean completed DEB update failed: {error}");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -271,4 +358,50 @@ fn system_installer(_package: Package, path: &Path) -> Option<Command> {
 fn update_error(context: &str, error: impl std::fmt::Display) -> AppNotice {
     diag_error!("updater", "{context} failed: {error}");
     AppNotice::UpdateFailed
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn cleanup_removes_only_tracked_debs_at_or_below_the_installed_version() {
+        let downloads = tempfile::tempdir().unwrap();
+        let stage = |name, version, tracked| {
+            let dir = downloads.path().join(name);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join(format!("Aurelix-{version}.deb")), b"package").unwrap();
+            if tracked {
+                fs::write(dir.join(DEB_UPDATE_MARKER), version).unwrap();
+            }
+            dir
+        };
+        let completed = stage("Aurelix-update-completed", "0.1.6", true);
+        let superseded = stage("Aurelix-update-older", "0.1.5", true);
+        let pending = stage("Aurelix-update-pending", "0.1.7", true);
+        let untracked = stage("Aurelix-update-untracked", "0.1.5", false);
+        let extra_files = stage("Aurelix-update-extra", "0.1.6", true);
+        fs::write(extra_files.join("notes.txt"), b"keep").unwrap();
+        let external = stage("external", "0.1.5", true);
+        symlink(&external, downloads.path().join("Aurelix-update-link")).unwrap();
+
+        let installed = tauri::PackageInfo {
+            name: "Aurelix".into(),
+            version: "0.1.6".parse().unwrap(),
+            authors: "",
+            description: "",
+            crate_name: "aurelix-desktop",
+        };
+        cleanup_deb_updates(downloads.path(), &installed).unwrap();
+        cleanup_deb_updates(downloads.path(), &installed).unwrap();
+
+        assert!(!completed.exists());
+        assert!(!superseded.exists());
+        assert!(pending.join("Aurelix-0.1.7.deb").is_file());
+        assert!(untracked.join("Aurelix-0.1.5.deb").is_file());
+        assert!(extra_files.join("notes.txt").is_file());
+        assert!(!extra_files.join("Aurelix-0.1.6.deb").exists());
+        assert!(external.join("Aurelix-0.1.5.deb").is_file());
+    }
 }

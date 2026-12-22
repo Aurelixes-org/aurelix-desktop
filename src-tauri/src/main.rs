@@ -79,6 +79,14 @@ fn main() {
             let handle = app.handle().clone();
             tray::init(&handle)?;
 
+            #[cfg(target_os = "linux")]
+            {
+                let update_cleanup_handle = handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    updater::cleanup_completed_deb_updates(&update_cleanup_handle);
+                });
+            }
+
             let dl_handle = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
