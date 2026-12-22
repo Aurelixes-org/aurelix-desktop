@@ -36,5 +36,5 @@ Development, optimization, and fixes end at implementation and verification. Git
 ## Verification
 
 - Rust workspace: `cargo test --workspace` when Rust crates exist or change.
-- Frontend: `npm run typecheck && npm run build` when frontend code exists or changes.
+- Frontend: `npm run lint && npm run typecheck && npm run build` when frontend code exists or changes.
 - Contracts: `./scripts/sync-contracts.sh --check` when contract files or sync scripts are touched and in the applicable CI checks.
