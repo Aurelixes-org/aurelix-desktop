@@ -7,7 +7,10 @@ use aurelix_shared::{region::ProxyRegionFlag, ProxyMode};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{
@@ -33,6 +36,7 @@ pub struct TrayLabels {
     labels: Mutex<BTreeMap<String, String>>,
     node_actions: Mutex<BTreeMap<String, NodeAction>>,
     last_speed: Mutex<Option<Instant>>,
+    speed_active: AtomicBool,
 }
 
 impl Default for TrayLabels {
@@ -41,6 +45,7 @@ impl Default for TrayLabels {
             labels: Mutex::new(BTreeMap::new()),
             node_actions: Mutex::new(BTreeMap::new()),
             last_speed: Mutex::new(None),
+            speed_active: AtomicBool::new(false),
         }
     }
 }
@@ -151,6 +156,9 @@ pub fn speed(app: &AppHandle, value: &Value) {
     let Some(store) = app.try_state::<TrayLabels>() else {
         return;
     };
+    if !store.speed_active.load(Ordering::Acquire) {
+        return;
+    }
     if let Ok(mut last) = store.last_speed.lock() {
         if last.is_some_and(|t| t.elapsed() < Duration::from_millis(900)) {
             return;
@@ -183,7 +191,9 @@ pub fn refresh(app: &AppHandle, runtime: &Runtime) {
         return;
     }
 
-    if !runtime.state.running {
+    let active = runtime.authenticated && runtime.state.running;
+    store.speed_active.store(active, Ordering::Release);
+    if !active {
         let app_name = store.get("appName");
         if !app_name.is_empty() {
             let _ = tray.set_tooltip(Some(app_name));
@@ -238,11 +248,18 @@ fn build_menu(
             .enabled(false)
             .build(app)?;
         let sign_in = MenuItemBuilder::with_id("tray_open", store.get("menuSignInAction")).build(app)?;
+        menu.append_items(&[&header, &sign_in])?;
+        if runtime.state.running || runtime.state.system_proxy || runtime.state.tun {
+            let stop_item =
+                MenuItemBuilder::with_id("tray_toggle_kernel", store.get("menuStopKernel"))
+                    .build(app)?;
+            menu.append(&stop_item)?;
+        }
         let check_updates =
             MenuItemBuilder::with_id("tray_check_updates", store.get("menuCheckUpdates")).build(app)?;
         let sep = PredefinedMenuItem::separator(app)?;
         let quit = MenuItemBuilder::with_id("tray_quit", store.get("menuQuit")).build(app)?;
-        menu.append_items(&[&header, &sign_in, &check_updates, &sep, &quit])?;
+        menu.append_items(&[&check_updates, &sep, &quit])?;
     } else {
         let state = &runtime.state;
         let status_label = if state.busy {
@@ -384,7 +401,7 @@ fn handle_menu_event(app: AppHandle, id: String) {
                     return;
                 }
                 let mut runtime = controller.runtime.lock().await;
-                let res = if runtime.state.running {
+                let res = if runtime.state.running || runtime.state.system_proxy || runtime.state.tun {
                     runtime.stop(&app).await
                 } else {
                     let plan_id = runtime.state.prefs.active_plan_id;

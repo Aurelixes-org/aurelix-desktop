@@ -202,7 +202,15 @@ impl Runtime{
         self.reap()?;
         match req{
             Request::Ping|Request::Status=>Ok(json!({"running":self.owner.is_some(),"tun":self.tun_enabled,"crashRecovery":true})),
-            Request::StopCore|Request::StopLegacyCore=>self.stop(),
+            Request::StopCore|Request::StopLegacyCore=>{
+                if let Some(owner)=&self.owner {
+                    if !owner.same_process(&peer) {
+                        diag_warn!("helper", "rejecting StopCore from non-owner pid={} (owner pid={})", peer.pid(), owner.pid());
+                        return Err(AppNotice::KernelNotReady);
+                    }
+                }
+                self.stop()
+            }
             Request::RecoverOwner{pid}=>{
                 if let Some(owner)=&self.owner {
                     if owner.pid()==pid && !owner.alive()? {return self.stop()}
@@ -210,7 +218,7 @@ impl Runtime{
                 Ok(Value::Null)
             }
             Request::StartCore(options)=>self.start(options,peer,shared).await,
-            _ if self.owner.is_none()=>Err(AppNotice::KernelNotReady),
+            _ if !self.owner.as_ref().is_some_and(|owner|owner.same_process(&peer))=>Err(AppNotice::KernelNotReady),
             Request::Reload(options)=>self.reload(options).await,
             Request::SetTun{enable}=>self.set_tun(enable).await,
             Request::SetMode { mode } if mode != aurelix_shared::ProxyMode::Unknown => {

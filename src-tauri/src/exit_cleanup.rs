@@ -15,32 +15,76 @@ pub fn run(app: &AppHandle) {
 
     let mut runtime = controller.runtime.try_lock().ok();
     let data_dir: PathBuf = runtime.as_ref().map(|rt| rt.dir.clone()).unwrap_or_else(|| {
+        aurelix_shared::isolate_app_data_dir(
             app.path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("aurelix"))
-        });
+                .unwrap_or_else(|_| std::env::temp_dir().join("aurelix")),
+        )
+    });
 
     diag_info!("exit", "running synchronous exit cleanup");
-    let proxy = platform::restore_proxy(&data_dir);
+    let should_restore_proxy = runtime.as_ref().map_or_else(
+        || controller.owns_proxy.load(Ordering::Acquire),
+        |rt| rt.state.system_proxy || rt.owns_proxy.load(Ordering::Acquire),
+    );
+    let proxy = if should_restore_proxy {
+        platform::restore_proxy(&data_dir).map(|_| ())
+    } else {
+        Ok(())
+    };
     if let Err(err) = &proxy {
         diag_warn!("exit", "restore_proxy failed: {err:?}");
     }
-    let helper = if runtime.as_ref().is_none_or(|rt| matches!(rt.kernel, Some(crate::kernel::Kernel::Helper)) || rt.state.tun) {
+    let should_stop_helper = runtime.as_ref().map_or_else(
+        || controller.owns_helper.load(Ordering::Acquire),
+        |rt| {
+            matches!(rt.kernel, Some(crate::kernel::Kernel::Helper))
+                || rt.state.tun
+                || rt.owns_helper.load(Ordering::Acquire)
+        },
+    );
+    let helper = if should_stop_helper {
         PrivilegedHelperClient::stop_core_synchronously()
-    } else { Ok(()) };
+    } else {
+        Ok(())
+    };
     if let Err(err) = &helper {
         diag_warn!("exit", "stop helper core failed: {err:?}");
     }
-    let core = if let Some(rt) = runtime.as_mut() { rt.process.stop() }
-        else if [process::CORE_PID_FILE, process::LEGACY_PID_FILE].iter().any(|name| data_dir.join(name).exists()) {
-            platform::sidecar().and_then(|exe| process::recover_records(&data_dir, &exe, &data_dir.join("runtime.yaml")))
-        } else { Ok(()) };
+    let core = if let Some(rt) = runtime.as_mut() {
+        rt.process.stop()
+    } else if controller.owns_user_core.load(Ordering::Acquire)
+        && [process::CORE_PID_FILE, process::LEGACY_PID_FILE]
+            .iter()
+            .any(|name| data_dir.join(name).exists())
+    {
+        platform::sidecar().and_then(|exe| {
+            process::recover_records(&data_dir, &exe, &data_dir.join("runtime.yaml"))
+        })
+    } else {
+        Ok(())
+    };
     if let Err(err) = &core {
         diag_warn!("exit", "user kernel process stop failed: {err}");
     }
-    if proxy.is_ok() && helper.is_ok() && core.is_ok() && !data_dir.join("proxy_snapshot.json").exists() {
+    if proxy.is_ok() {
+        controller.owns_proxy.store(false, Ordering::Release);
+    }
+    if helper.is_ok() {
+        controller.owns_helper.store(false, Ordering::Release);
+    }
+    if core.is_ok() {
+        controller.owns_user_core.store(false, Ordering::Release);
+    }
+    if proxy.is_ok()
+        && helper.is_ok()
+        && core.is_ok()
+        && (!should_restore_proxy || !data_dir.join("proxy_snapshot.json").exists())
+    {
         if let Some(rt) = runtime.as_mut() {
-            if let Err(error) = rt.watchdog.disarm() { diag_warn!("watchdog", "disarm on exit failed: {error}"); }
+            if let Err(error) = rt.watchdog.disarm() {
+                diag_warn!("watchdog", "disarm on exit failed: {error}");
+            }
         }
     }
 

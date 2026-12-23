@@ -259,6 +259,7 @@ impl LiveAurelixApi {
         );
         Err(match code {
             Some("TOKEN_REUSE_DETECTED") => AppNotice::TokenReuseDetected,
+            Some("INVALID_REFRESH_TOKEN") => AppNotice::SessionExpired,
             Some("INVALID_CREDENTIALS") => AppNotice::InvalidCredentials,
             Some("DEVICE_LIMIT_EXCEEDED") => AppNotice::DeviceLimitExceeded {
                 plan_name: None,
@@ -282,14 +283,19 @@ impl LiveAurelixApi {
             .await
             .map_err(|e| {
                 diag_error!("api", "POST {path} token JSON decode failed: {e}");
-                AppNotice::SessionExpired
+                AppNotice::NetworkError {
+                    detail: String::new(),
+                }
             })?;
         if tokens.token_type != TokenType::Bearer
             || tokens.access_token.is_empty()
             || tokens.refresh_token.is_empty()
         {
             diag_error!("api", "POST {path} returned invalid token payload");
-            return Err(AppNotice::SessionExpired);
+            return Err(AppNotice::ServerError {
+                status_code: 200,
+                message: String::new(),
+            });
         }
         Ok(tokens)
     }

@@ -72,7 +72,7 @@ fn main() {
             commands::quit,
         ])
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            let data_dir = aurelix_shared::isolate_app_data_dir(app.path().app_data_dir()?);
             let (controller, mut runtime) = AppController::open(data_dir)?;
             app.manage(controller);
 

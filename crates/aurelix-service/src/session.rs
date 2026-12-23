@@ -1,13 +1,14 @@
 use super::*;
 use aurelix_shared::{diag_error, diag_info, diag_warn};
 use serde_json::{json, Value};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{Mutex, OnceCell, RwLock};
 
 pub struct AuthSessionManager {
     api: LiveAurelixApi,
     credentials: OnceCell<keyring::Entry>,
     device: fn() -> Result<DeviceMetadata, AppNotice>,
-    gate: Mutex<()>,
+    refresh_gate: Mutex<()>,
+    cached_tokens: RwLock<Option<Tokens>>,
 }
 impl AuthSessionManager {
     pub fn new() -> Result<Self, AppNotice> {
@@ -15,13 +16,14 @@ impl AuthSessionManager {
             api: LiveAurelixApi::new()?,
             credentials: OnceCell::new(),
             device: DeviceMetadata::local,
-            gate: Mutex::new(()),
+            refresh_gate: Mutex::new(()),
+            cached_tokens: RwLock::new(None),
         })
     }
     async fn entry(&self) -> Result<&keyring::Entry, AppNotice> {
         self.credentials
             .get_or_try_init(|| async {
-                keyring::Entry::new("link.aurelixes.desktop", "session").map_err(|e| {
+                keyring::Entry::new(aurelix_shared::KEYRING_SERVICE, "session").map_err(|e| {
                     diag_error!("keyring", "failed to initialize keyring entry: {e}");
                     AppNotice::KernelUnavailable
                 })
@@ -40,7 +42,10 @@ impl AuthSessionManager {
             }
         })?;
         serde_json::from_str(&bytes).map_err(|e| {
-            diag_error!("keyring", "corrupt session JSON in keyring: {e}");
+            diag_error!("keyring", "corrupt session JSON in keyring, purging: {e}");
+            if let Err(clear_err) = Self::clear(entry) {
+                diag_warn!("keyring", "failed to purge corrupt session: {clear_err:?}");
+            }
             AppNotice::SessionExpired
         })
     }
@@ -64,28 +69,36 @@ impl AuthSessionManager {
         }
     }
     pub async fn has_session(&self) -> bool {
-        let _lock = self.gate.lock().await;
+        let _lock = self.refresh_gate.lock().await;
         let Ok(entry) = self.entry().await else {
             return false;
         };
         match Self::load(entry) {
             Ok(tokens) => {
-                tokens.token_type == TokenType::Bearer
+                let valid = tokens.token_type == TokenType::Bearer
                     && !tokens.access_token.is_empty()
-                    && !tokens.refresh_token.is_empty()
+                    && !tokens.refresh_token.is_empty();
+                if valid {
+                    *self.cached_tokens.write().await = Some(tokens);
+                } else {
+                    *self.cached_tokens.write().await = None;
+                }
+                valid
             }
-            Err(_) => false,
+            Err(_) => {
+                *self.cached_tokens.write().await = None;
+                false
+            }
         }
     }
     pub async fn login(&self, email: String, password: String) -> Result<(), AppNotice> {
         diag_info!("auth", "password login requested");
-        let _lock = self.gate.lock().await;
+        let _lock = self.refresh_gate.lock().await;
         let entry = self.entry().await?;
         let body = json!({"email":email,"password":password,"device":(self.device)()?});
-        Self::save(
-            entry,
-            &self.api.tokens("/v1/client/auth/login", body).await?,
-        )?;
+        let tokens = self.api.tokens("/v1/client/auth/login", body).await?;
+        Self::save(entry, &tokens)?;
+        *self.cached_tokens.write().await = Some(tokens);
         diag_info!("auth", "password login succeeded");
         Ok(())
     }
@@ -96,16 +109,15 @@ impl AuthSessionManager {
     ) -> Result<(), AppNotice> {
         diag_info!("auth", "exchanging oauth callback code");
         let (code, verifier) = pending.consume(callback)?;
-        let _lock = self.gate.lock().await;
+        let _lock = self.refresh_gate.lock().await;
         let entry = self.entry().await?;
         let body = json!({"code":code,"codeVerifier":verifier,"redirectUri":CALLBACK,"device":(self.device)()?});
-        Self::save(
-            entry,
-            &self
-                .api
-                .tokens("/v1/client/auth/oauth/exchange", body)
-                .await?,
-        )?;
+        let tokens = self
+            .api
+            .tokens("/v1/client/auth/oauth/exchange", body)
+            .await?;
+        Self::save(entry, &tokens)?;
+        *self.cached_tokens.write().await = Some(tokens);
         diag_info!("auth", "oauth exchange succeeded");
         Ok(())
     }
@@ -249,6 +261,76 @@ impl AuthSessionManager {
             }
         })
     }
+    async fn current_tokens(&self) -> Result<Tokens, AppNotice> {
+        if let Some(tokens) = self.cached_tokens.read().await.clone() {
+            return Ok(tokens);
+        }
+        let _lock = self.refresh_gate.lock().await;
+        if let Some(tokens) = self.cached_tokens.read().await.clone() {
+            return Ok(tokens);
+        }
+        let entry = self.entry().await?;
+        let tokens = Self::load(entry)?;
+        *self.cached_tokens.write().await = Some(tokens.clone());
+        Ok(tokens)
+    }
+
+    async fn clear_if_matching(&self, rejected_access_token: &str) -> Result<(), AppNotice> {
+        let _lock = self.refresh_gate.lock().await;
+        let should_clear = self
+            .cached_tokens
+            .read()
+            .await
+            .as_ref()
+            .is_none_or(|t| t.access_token == rejected_access_token);
+        if should_clear {
+            *self.cached_tokens.write().await = None;
+            let entry = self.entry().await?;
+            Self::clear(entry)?;
+        }
+        Ok(())
+    }
+
+    async fn refresh_single_flight(&self, rejected_access_token: &str) -> Result<Tokens, AppNotice> {
+        let _lock = self.refresh_gate.lock().await;
+        let entry = self.entry().await?;
+        let current = match self.cached_tokens.read().await.clone() {
+            Some(tokens) => tokens,
+            None => {
+                let tokens = Self::load(entry)?;
+                *self.cached_tokens.write().await = Some(tokens.clone());
+                tokens
+            }
+        };
+        if current.access_token != rejected_access_token {
+            diag_info!(
+                "auth",
+                "skipping duplicate refresh; access token already rotated by another request"
+            );
+            return Ok(current);
+        }
+        let body = json!({"refreshToken":current.refresh_token,"hwid":(self.device)()?.hwid});
+        match self.api.tokens("/v1/client/auth/refresh", body).await {
+            Ok(rotated) => {
+                Self::save(entry, &rotated)?;
+                *self.cached_tokens.write().await = Some(rotated.clone());
+                Ok(rotated)
+            }
+            Err(error) => {
+                diag_warn!("auth", "session refresh failed: {error:?}");
+                if matches!(
+                    error,
+                    AppNotice::SessionExpired | AppNotice::TokenReuseDetected
+                ) {
+                    diag_warn!("auth", "clearing stored session after refresh auth failure");
+                    *self.cached_tokens.write().await = None;
+                    Self::clear(entry)?;
+                }
+                Err(error)
+            }
+        }
+    }
+
     pub async fn authorized(
         &self,
         method: reqwest::Method,
@@ -256,9 +338,6 @@ impl AuthSessionManager {
         body: Option<Value>,
         etag: Option<&str>,
     ) -> Result<reqwest::Response, AppNotice> {
-        let _lock = self.gate.lock().await;
-        let entry = self.entry().await?;
-        let tokens = Self::load(entry)?;
         let fetch = |tokens: &Tokens| {
             let mut req = self
                 .api
@@ -272,34 +351,36 @@ impl AuthSessionManager {
             }
             Ok::<_, AppNotice>(req)
         };
-        let mut response = LiveAurelixApi::send(fetch(&tokens)?).await;
-        if matches!(response, Err(AppNotice::SessionExpired)) {
-            diag_info!("auth", "access token expired on {path}, refreshing session");
-            let body = json!({"refreshToken":tokens.refresh_token,"hwid":(self.device)()?.hwid});
-            response = match self.api.tokens("/v1/client/auth/refresh", body).await {
-                Ok(rotated) => {
-                    Self::save(entry, &rotated)?;
-                    diag_info!("auth", "session refreshed, retrying {path}");
-                    LiveAurelixApi::send(fetch(&rotated)?).await
+        let tokens = self.current_tokens().await?;
+        let response = LiveAurelixApi::send(fetch(&tokens)?).await;
+        match response {
+            Ok(res) => Ok(res),
+            Err(AppNotice::SessionExpired) => {
+                diag_info!("auth", "access token rejected (401) on {path}, single-flight refreshing");
+                let rotated = self.refresh_single_flight(&tokens.access_token).await?;
+                diag_info!("auth", "retrying {path} with refreshed token");
+                let retry = LiveAurelixApi::send(fetch(&rotated)?).await;
+                if matches!(
+                    retry,
+                    Err(AppNotice::SessionExpired | AppNotice::TokenReuseDetected)
+                ) {
+                    diag_warn!("auth", "clearing stored session after retry auth failure on {path}");
+                    self.clear_if_matching(&rotated.access_token).await?;
                 }
-                Err(error) => {
-                    diag_warn!("auth", "session refresh failed: {error:?}");
-                    Err(error)
-                }
-            };
+                retry
+            }
+            Err(AppNotice::TokenReuseDetected) => {
+                diag_warn!("auth", "clearing stored session after token reuse on {path}");
+                self.clear_if_matching(&tokens.access_token).await?;
+                Err(AppNotice::TokenReuseDetected)
+            }
+            Err(other) => Err(other),
         }
-        if matches!(
-            response,
-            Err(AppNotice::SessionExpired | AppNotice::TokenReuseDetected)
-        ) {
-            diag_warn!("auth", "clearing stored session after auth failure");
-            Self::clear(entry)?
-        }
-        response
     }
     pub async fn logout(&self) -> Result<(), AppNotice> {
         diag_info!("auth", "logout requested");
-        let _lock = self.gate.lock().await;
+        let _lock = self.refresh_gate.lock().await;
+        *self.cached_tokens.write().await = None;
         let entry = self.entry().await?;
         let tokens = match Self::load(entry) {
             Ok(tokens) => tokens,
@@ -401,23 +482,62 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let session = manager(&listener).await;
         let server = tokio::spawn(async move {
-            let (headers, _) = reply(
-                &listener,
-                "401 Unauthorized",
-                json!({"code":"AUTH_REQUIRED"}),
-            )
-            .await;
-            assert!(headers.contains("Bearer old"));
-            let (headers, body) = reply(&listener, "200 OK", json!(tokens("new", "rotated"))).await;
-            assert!(headers.starts_with("POST /v1/client/auth/refresh "));
-            assert_eq!(
-                serde_json::from_str::<Value>(&body).unwrap()["refreshToken"],
-                "initial"
-            );
-            for _ in 0..2 {
-                let (headers, _) = reply(&listener, "200 OK", json!({})).await;
-                assert!(headers.contains("Bearer new"));
+            let mut refresh_count = 0usize;
+            let mut old_401_count = 0usize;
+            let mut new_200_count = 0usize;
+            while new_200_count < 2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(socket);
+                let mut headers = String::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((_, size)) = line
+                        .to_lowercase()
+                        .strip_prefix("content-length")
+                        .and_then(|s| s.split_once(':'))
+                    {
+                        length = size.trim().parse().unwrap();
+                    }
+                    headers.push_str(&line);
+                }
+                let mut payload = vec![0; length];
+                reader.read_exact(&mut payload).await.unwrap();
+                let (status, data) = if headers.starts_with("POST /v1/client/auth/refresh ") {
+                    refresh_count += 1;
+                    let body = String::from_utf8(payload).unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&body).unwrap()["refreshToken"],
+                        "initial"
+                    );
+                    ("200 OK", json!(tokens("new", "rotated")).to_string())
+                } else if headers.contains("Bearer old") {
+                    old_401_count += 1;
+                    (
+                        "401 Unauthorized",
+                        json!({"code":"AUTH_REQUIRED"}).to_string(),
+                    )
+                } else {
+                    assert!(headers.contains("Bearer new"));
+                    new_200_count += 1;
+                    ("200 OK", json!({}).to_string())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}",
+                    data.len()
+                );
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
             }
+            assert_eq!(refresh_count, 1);
+            assert!(old_401_count >= 1);
         });
         let (a, b) = tokio::join!(session.account(), session.account());
         a.unwrap();
@@ -429,6 +549,56 @@ mod tests {
                 .refresh_token,
             "rotated"
         );
+    }
+
+    #[tokio::test]
+    async fn transient_502_on_refresh_preserves_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = manager(&listener).await;
+        let server = tokio::spawn(async move {
+            reply(
+                &listener,
+                "401 Unauthorized",
+                json!({"code":"AUTH_REQUIRED"}),
+            )
+            .await;
+            reply(
+                &listener,
+                "502 Bad Gateway",
+                json!({"code":"UPSTREAM_ERROR"}),
+            )
+            .await;
+        });
+        assert_eq!(
+            session.account().await.unwrap_err(),
+            AppNotice::ServerError {
+                status_code: 502,
+                message: String::new(),
+            }
+        );
+        assert!(session.has_session().await);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn corrupt_keyring_json_is_purged() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = manager(&listener).await;
+        session
+            .entry()
+            .await
+            .unwrap()
+            .set_password("not-json")
+            .unwrap();
+        *session.cached_tokens.write().await = None;
+        assert_eq!(
+            session.account().await.unwrap_err(),
+            AppNotice::SessionExpired
+        );
+        assert!(matches!(
+            session.entry().await.unwrap().get_password(),
+            Err(keyring::Error::NoEntry)
+        ));
     }
     #[tokio::test]
     async fn reuse_clears_keyring() {

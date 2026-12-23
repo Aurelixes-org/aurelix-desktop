@@ -20,7 +20,7 @@ impl UnixController {
         }
         let runtime = Path::new("/run/user").join(uid.to_string());
         private_dir(&runtime, uid)?;
-        Self::prepare(&runtime.join("aurelix"), uid)
+        Self::prepare(&runtime.join(aurelix_shared::USER_IPC_DIR_NAME), uid)
     }
 
     #[cfg(target_os = "linux")]

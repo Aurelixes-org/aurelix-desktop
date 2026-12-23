@@ -60,5 +60,9 @@ pub fn current_user_sid() -> io::Result<String> {
     result
 }
 pub fn controller_pipe() -> io::Result<String> {
-    Ok(format!(r"\\.\pipe\aurelix-core-{}", current_user_sid()?))
+    Ok(format!(
+        "{}{}",
+        aurelix_shared::USER_PIPE_PREFIX,
+        current_user_sid()?
+    ))
 }

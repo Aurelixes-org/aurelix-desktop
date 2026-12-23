@@ -168,7 +168,10 @@ impl LinuxSystemProxy {
         transaction::apply_all(&self.dir.join("proxy_snapshot.json"), self, changes)
     }
     pub fn restore(&self) -> io::Result<()> {
-        transaction::restore_all(&self.dir.join("proxy_snapshot.json"), self)
+        self.restore_for_owner(std::process::id()).map(|_| ())
+    }
+    pub fn restore_for_owner(&self, caller_pid: u32) -> io::Result<bool> {
+        transaction::restore_all_for_caller(&self.dir.join("proxy_snapshot.json"), self, caller_pid)
     }
     fn field(&self, key: &str) -> io::Result<Field<'_>> {
         self.fields(0)

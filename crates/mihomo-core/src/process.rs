@@ -14,17 +14,43 @@ pub const CORE_PID_FILE: &str = "aurelix-core.pid.json";
 pub const LEGACY_PID_FILE: &str = "kernel.pid.json";
 
 pub fn recover_records(directory: &Path, executable: &Path, config: &Path) -> io::Result<()> {
+    recover_records_for_owner(directory, executable, config, std::process::id())
+}
+
+pub fn recover_records_for_owner(
+    directory: &Path,
+    executable: &Path,
+    config: &Path,
+    caller_pid: u32,
+) -> io::Result<()> {
     let mut result = Ok(());
     for name in [CORE_PID_FILE, LEGACY_PID_FILE] {
         let record = directory.join(name);
         if record.exists() {
             let recovered = config.canonicalize().and_then(|config| {
-                MihomoProcessManager::new(record).recover(executable, &config)
+                MihomoProcessManager::new(record).recover_for_owner(executable, &config, caller_pid)
             });
             result = result.and(recovered);
         }
     }
     result
+}
+
+fn process_start_time(pid: u32) -> Option<u64> {
+    let id = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes(ProcessesToUpdate::Some(&[id]), true);
+    system.process(id).map(|p| p.start_time())
+}
+
+fn is_other_owner_alive(owner_pid: u32, owner_started: Option<u64>, caller_pid: u32) -> bool {
+    if owner_pid == 0 || owner_pid == caller_pid {
+        return false;
+    }
+    match process_start_time(owner_pid) {
+        Some(started) => owner_started.is_none_or(|expected| expected == started),
+        None => false,
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,6 +59,10 @@ struct Identity {
     started: u64,
     executable: PathBuf,
     config: PathBuf,
+    #[serde(default)]
+    owner_pid: Option<u32>,
+    #[serde(default)]
+    owner_started: Option<u64>,
 }
 impl Identity {
     fn read(pid: u32, executable: &Path, config: &Path) -> io::Result<Self> {
@@ -54,11 +84,14 @@ impl Identity {
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        let self_pid = std::process::id();
         Ok(Self {
             pid,
             started: process.start_time(),
             executable: executable.to_owned(),
             config: config.to_owned(),
+            owner_pid: Some(self_pid),
+            owner_started: process_start_time(self_pid),
         })
     }
 }
@@ -192,11 +225,24 @@ impl MihomoProcessManager {
     }
 
     pub fn recover(&self, exe: &Path, config: &Path) -> io::Result<()> {
+        self.recover_for_owner(exe, config, std::process::id())
+    }
+
+    pub fn recover_for_owner(&self, exe: &Path, config: &Path, caller_pid: u32) -> io::Result<()> {
         let data = match fs::read(&self.record) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             v => v?,
         };
         let old: Identity = serde_json::from_slice(&data)?;
+        if let Some(owner_pid) = old.owner_pid {
+            if is_other_owner_alive(owner_pid, old.owner_started, caller_pid) {
+                diag_info!(
+                    "process",
+                    "skipping kernel pid record owned by live pid={owner_pid}"
+                );
+                return Ok(());
+            }
+        }
         if old.executable != exe || old.config != config {
             return Err(io::ErrorKind::InvalidData.into());
         }

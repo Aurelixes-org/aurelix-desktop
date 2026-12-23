@@ -17,6 +17,35 @@ struct Entry<V> {
     after: V,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SnapshotFile<V> {
+    Owned {
+        owner_pid: u32,
+        #[serde(default)]
+        owner_started: Option<u64>,
+        entries: Vec<Entry<V>>,
+    },
+    Legacy(Vec<Entry<V>>),
+}
+
+fn process_start_time(pid: u32) -> Option<u64> {
+    let id = sysinfo::Pid::from_u32(pid);
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[id]), true);
+    system.process(id).map(|p| p.start_time())
+}
+
+fn is_other_owner_alive(owner_pid: u32, owner_started: Option<u64>, caller_pid: u32) -> bool {
+    if owner_pid == 0 || owner_pid == caller_pid {
+        return false;
+    }
+    match process_start_time(owner_pid) {
+        Some(started) => owner_started.is_none_or(|expected| expected == started),
+        None => false,
+    }
+}
+
 fn restore_entries<S: Settings>(settings: &S, entries: &[Entry<S::Value>]) -> io::Result<()> {
     let mut transferred = std::collections::BTreeSet::new();
     let mut unreadable = std::collections::BTreeSet::new();
@@ -57,8 +86,22 @@ pub fn apply_all<S: Settings>(
     changes: Vec<(String, S::Value)>,
 ) -> io::Result<()> {
     let _guard = lock(file)?;
+    let self_pid = std::process::id();
     if file.exists() {
-        let entries: Vec<Entry<S::Value>> = serde_json::from_reader(File::open(file)?)?;
+        let existing: SnapshotFile<S::Value> = serde_json::from_reader(File::open(file)?)?;
+        let entries = match existing {
+            SnapshotFile::Owned {
+                owner_pid,
+                owner_started,
+                entries,
+            } => {
+                if is_other_owner_alive(owner_pid, owner_started, self_pid) {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                entries
+            }
+            SnapshotFile::Legacy(entries) => entries,
+        };
         let requested: BTreeMap<_, _> = changes.iter().map(|(k, v)| (k, v)).collect();
         if entries.len() == changes.len()
             && entries.iter().all(|e| {
@@ -80,11 +123,19 @@ pub fn apply_all<S: Settings>(
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
+    let snapshot = SnapshotFile::Owned {
+        owner_pid: self_pid,
+        owner_started: process_start_time(self_pid),
+        entries,
+    };
     let mut temp = NamedTempFile::new_in(file.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-    serde_json::to_writer(&mut temp, &entries)?;
+    serde_json::to_writer(&mut temp, &snapshot)?;
     temp.as_file().sync_all()?;
     temp.persist_noclobber(file)?;
     sync_parent(file)?;
+    let SnapshotFile::Owned { entries, .. } = snapshot else {
+        unreachable!()
+    };
     let result = entries
         .iter()
         .filter(|e| e.before != e.after)
@@ -99,19 +150,40 @@ pub fn apply_all<S: Settings>(
     Ok(())
 }
 pub fn restore_all<S: Settings>(file: &Path, settings: &S) -> io::Result<()> {
+    restore_all_for_caller(file, settings, std::process::id()).map(|_| ())
+}
+pub fn restore_all_for_caller<S: Settings>(
+    file: &Path,
+    settings: &S,
+    caller_pid: u32,
+) -> io::Result<bool> {
     if !file.exists() {
-        return Ok(());
+        return Ok(false);
     }
     let _guard = lock(file)?;
     let source = match File::open(file) {
         Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
-    let entries: Vec<Entry<S::Value>> = serde_json::from_reader(source)?;
+    let snapshot: SnapshotFile<S::Value> = serde_json::from_reader(source)?;
+    let entries = match snapshot {
+        SnapshotFile::Owned {
+            owner_pid,
+            owner_started,
+            entries,
+        } => {
+            if is_other_owner_alive(owner_pid, owner_started, caller_pid) {
+                return Ok(false);
+            }
+            entries
+        }
+        SnapshotFile::Legacy(entries) => entries,
+    };
     restore_entries(settings, &entries)?;
     std::fs::remove_file(file)?;
-    sync_parent(file)
+    sync_parent(file)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -205,5 +277,39 @@ mod tests {
         assert_eq!(settings.read("https").unwrap(), 0);
         assert_eq!(settings.read("http").unwrap(), 0);
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn live_other_owner_snapshot_is_preserved_and_legacy_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("proxy_snapshot.json");
+        let os = Os {
+            values: RefCell::default(),
+            fail: Cell::new(false),
+            journal: file.clone(),
+        };
+        apply_all(&file, &os, vec![("port".into(), 7890), ("mode".into(), 1)]).unwrap();
+        // Calling restore_all_for_caller as a different PID while current process is alive must skip
+        let other_pid = std::process::id().wrapping_add(1).max(1);
+        assert!(!restore_all_for_caller(&file, &os, other_pid).unwrap());
+        assert!(file.exists());
+        assert_eq!(os.read("port").unwrap(), 7890);
+
+        // Calling as the owning PID restores and deletes the snapshot
+        assert!(restore_all_for_caller(&file, &os, std::process::id()).unwrap());
+        assert!(!file.exists());
+        assert_eq!(os.read("port").unwrap(), 0);
+
+        // Legacy format (plain array) still restores
+        let legacy = vec![Entry {
+            key: "port".to_owned(),
+            before: 0u16,
+            after: 7890u16,
+        }];
+        std::fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        os.write("port", &7890).unwrap();
+        assert!(restore_all_for_caller(&file, &os, other_pid).unwrap());
+        assert!(!file.exists());
+        assert_eq!(os.read("port").unwrap(), 0);
     }
 }

@@ -52,6 +52,9 @@ pub fn restore_dns(home:&Path)->io::Result<()>{system_proxy_core::dns::linux::re
 pub struct Peer {pid:u32,start:u64}
 impl Peer{
     pub fn pid(&self) -> u32 { self.pid }
+    pub fn same_process(&self, other: &Self) -> bool {
+        self.pid == other.pid && self.start == other.start
+    }
     pub fn alive(&self)->Result<bool,AppNotice>{
         match mihomo_core::process_exit::identity(self.pid){Ok((start,alive))=>Ok(alive && start==self.start),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),Err(e)=>{aurelix_shared::diag_error!("helper", "read process identity failed: {e}");Err(AppNotice::KernelUnavailable)}}
     }

@@ -41,18 +41,32 @@ pub async fn account(
 }
 
 #[tauri::command]
-pub async fn devices(auth: State<'_, Auth>) -> Result<Value, AppNotice> {
-    auth.session.devices().await
+pub async fn devices(
+    app: AppHandle,
+    auth: State<'_, Auth>,
+    controller: State<'_, AppController>,
+) -> Result<Value, AppNotice> {
+    match auth.session.devices().await {
+        Ok(value) => Ok(value),
+        Err(err) => Err(controller.handle_auth_error(&app, err).await),
+    }
 }
 
 #[tauri::command]
 pub async fn traffic_usage(
+    app: AppHandle,
     auth: State<'_, Auth>,
+    controller: State<'_, AppController>,
     earliest_period: Option<String>,
 ) -> Result<Option<Vec<aurelix_service::TrafficUsageEntry>>, AppNotice> {
-    auth.session
+    match auth
+        .session
         .traffic_usage_entries(earliest_period.as_deref())
         .await
+    {
+        Ok(value) => Ok(value),
+        Err(err) => Err(controller.handle_auth_error(&app, err).await),
+    }
 }
 
 #[tauri::command]
@@ -277,6 +291,7 @@ pub async fn sign_out(
         diag_warn!("cmd:sign_out", "forget_profiles failed: {err:?}");
     }
     runtime.authenticated = false;
+    runtime.clear_account_state();
     runtime.publish(&app);
     drop(runtime);
     auth.session.logout().await

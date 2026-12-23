@@ -64,7 +64,7 @@ mod watchdog {
         Ok(())
     }
 
-    fn restore_proxy(dir: &Path) -> io::Result<()> {
+    fn restore_proxy(dir: &Path, owner_pid: u32) -> io::Result<()> {
         if !dir.join("proxy_snapshot.json").exists() {
             return Ok(());
         }
@@ -72,10 +72,10 @@ mod watchdog {
         let proxy = system_proxy_core::linux::LinuxSystemProxy::detect(dir.to_owned())?;
         #[cfg(windows)]
         let proxy = system_proxy_core::windows::WindowsSystemProxy::open(dir.to_owned())?;
-        proxy.restore()
+        proxy.restore_for_owner(owner_pid).map(|_| ())
     }
 
-    fn restore_core(dir: &Path) -> io::Result<()> {
+    fn restore_core(dir: &Path, owner_pid: u32) -> io::Result<()> {
         if ![process::CORE_PID_FILE, process::LEGACY_PID_FILE]
             .iter()
             .any(|name| dir.join(name).exists())
@@ -89,7 +89,7 @@ mod watchdog {
                 "aurelix-core"
             })
             .canonicalize()?;
-        process::recover_records(dir, &exe, &dir.join("runtime.yaml"))
+        process::recover_records_for_owner(dir, &exe, &dir.join("runtime.yaml"), owner_pid)
     }
 
     pub fn run() -> io::Result<()> {
@@ -173,9 +173,9 @@ mod watchdog {
         }
         std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
         log(&mut file, &format!("triggered {event:?}"));
-        let proxy = restore_proxy(&dir);
+        let proxy = restore_proxy(&dir, parent);
         log(&mut file, &format!("system proxy: {proxy:?}"));
-        let core = restore_core(&dir);
+        let core = restore_core(&dir, parent);
         log(&mut file, &format!("user core: {core:?}"));
         let helper = tokio::runtime::Builder::new_current_thread()
             .enable_all()

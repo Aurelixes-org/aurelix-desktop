@@ -4508,6 +4508,7 @@ dependencies = [
  "fs2",
  "serde",
  "serde_json",
+ "sysinfo",
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",

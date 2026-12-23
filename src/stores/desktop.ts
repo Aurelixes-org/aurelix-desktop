@@ -274,10 +274,15 @@ export function diagError(scope: string, ...args: unknown[]) {
   }
 }
 
+function isAuthFailure(error: unknown): boolean {
+  const kind = (error as AppNotice)?.kind;
+  return kind === 'tokenReuseDetected' || kind === 'sessionExpired';
+}
+
 export function report(error: unknown) {
   diagError('app', error);
   const kind = (error as AppNotice)?.kind;
-  if (kind === 'tokenReuseDetected' || kind === 'sessionExpired') clearSession();
+  if (isAuthFailure(error)) clearSession();
   if (kind === 'serverError' && (error as AppNotice).statusCode === 426) {
     useApp.setState({ upgrade: true });
   }
@@ -333,6 +338,10 @@ export async function refreshTrafficUsage(account: Account) {
       monthlyTrafficPackDebits: debitedBytesByMembership(entries, overagePeriods),
     });
   } catch (err) {
+    if (isAuthFailure(err)) {
+      report(err);
+      return;
+    }
     diagWarn('traffic', 'failed to fetch traffic usage ledger, falling back to account summary', err);
     if (seq === trafficUsageSeq && epoch === generation && useAccount.getState().account?.user.id === expectedUserId) {
       useAccount.setState({ monthlyTrafficPackDebits: null });
@@ -511,7 +520,13 @@ export function startDesktopListeners() {
     if (planOrRunChanged && useAccount.getState().authenticated) {
       void loadProxies().catch(report);
       if (!prior.running && desktop.running) {
-        void refresh().catch((err) => diagWarn('account', 'post-connect refresh failed', err));
+        void refresh().catch((err) => {
+          if (isAuthFailure(err)) {
+            report(err);
+          } else {
+            diagWarn('account', 'post-connect refresh failed', err);
+          }
+        });
       }
     }
   }
@@ -548,7 +563,11 @@ export function startDesktopListeners() {
         void refreshTrafficUsage(value);
         if (!useApp.getState().desktop?.running) {
           void refreshDevices(value.user.id).catch((err) => {
-            diagWarn('devices', 'background device refresh failed', err);
+            if (isAuthFailure(err)) {
+              report(err);
+            } else {
+              diagWarn('devices', 'background device refresh failed', err);
+            }
           });
         }
       }

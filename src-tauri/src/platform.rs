@@ -81,14 +81,14 @@ pub fn sidecar()->io::Result<PathBuf>{
         e
     })
 }
-pub fn restore_proxy(dir:&Path)->Result<(),AppNotice>{
-    if !dir.join("proxy_snapshot.json").exists(){return Ok(())}
+pub fn restore_proxy(dir:&Path)->Result<bool,AppNotice>{
+    if !dir.join("proxy_snapshot.json").exists(){return Ok(false)}
     diag_info!("proxy","restoring system proxy from snapshot");
     #[cfg(target_os="linux")]
     let adapter=system_proxy_core::linux::LinuxSystemProxy::detect(dir.to_owned());
     #[cfg(windows)]
     let adapter=system_proxy_core::windows::WindowsSystemProxy::open(dir.to_owned());
-    adapter.and_then(|a|a.restore()).map_err(|e|proxy_error("restore",e))
+    adapter.and_then(|a|a.restore_for_owner(std::process::id())).map_err(|e|proxy_error("restore",e))
 }
 pub fn enable_proxy(dir:&Path,port:u16)->Result<(),AppNotice>{
     diag_info!("proxy","enabling system proxy on 127.0.0.1:{port}");

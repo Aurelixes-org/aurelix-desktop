@@ -34,6 +34,9 @@ pub struct AppController {
     pub exiting:AtomicBool,
     pub exit_ready:AtomicBool,
     pub auto_sync_in_flight:AtomicBool,
+    pub owns_proxy: Arc<AtomicBool>,
+    pub owns_helper: Arc<AtomicBool>,
+    pub owns_user_core: Arc<AtomicBool>,
 }
 pub struct Runtime {
     pub state:DesktopState,
@@ -49,6 +52,9 @@ pub struct Runtime {
     last_focus:Option<Instant>,
     pub proxy_groups: Vec<SelectableGroup>,
     selection_revision: u64,
+    pub(crate) owns_proxy: Arc<AtomicBool>,
+    pub(crate) owns_helper: Arc<AtomicBool>,
+    pub(crate) owns_user_core: Arc<AtomicBool>,
 }
 pub struct SelectableGroup {
     pub name: String,
@@ -72,6 +78,9 @@ impl AppController {
         aurelix_shared::diag::set_enabled(prefs.debug_log);
         diag_info!("app","opened controller data_dir={} debug_log={}",dir.display(),prefs.debug_log);
         let process=MihomoProcessManager::new(dir.join(process::CORE_PID_FILE));
+        let owns_proxy = Arc::new(AtomicBool::new(false));
+        let owns_helper = Arc::new(AtomicBool::new(false));
+        let owns_user_core = Arc::new(AtomicBool::new(false));
         let runtime = Arc::new(Mutex::new(Runtime {
             state: DesktopState {
                 prefs,
@@ -95,6 +104,9 @@ impl AppController {
             last_focus: None,
             proxy_groups: Vec::new(),
             selection_revision: 0,
+            owns_proxy: owns_proxy.clone(),
+            owns_helper: owns_helper.clone(),
+            owns_user_core: owns_user_core.clone(),
         }));
         // Reserve the first Runtime access before IPC or the tray can acquire it.
         let recovery = runtime.clone().try_lock_owned().expect("new runtime is unlocked");
@@ -104,11 +116,28 @@ impl AppController {
             exiting: AtomicBool::new(false),
             exit_ready: AtomicBool::new(false),
             auto_sync_in_flight: AtomicBool::new(false),
+            owns_proxy,
+            owns_helper,
+            owns_user_core,
         };
         Ok((controller, recovery))
     }
     pub fn available(&self)->Result<(),AppNotice>{
         if self.exiting.load(Ordering::Acquire){Err(AppNotice::KernelNotReady)}else{Ok(())}
+    }
+    pub async fn handle_auth_error(&self, app: &AppHandle, error: AppNotice) -> AppNotice {
+        if matches!(error, AppNotice::TokenReuseDetected | AppNotice::SessionExpired) {
+            let handle = app.clone();
+            let notice = error.clone();
+            let task = tauri::async_runtime::spawn(async move {
+                if let Some(controller) = handle.try_state::<AppController>() {
+                    let mut runtime = controller.runtime.lock().await;
+                    runtime.handle_error(&handle, notice).await;
+                }
+            });
+            let _ = task.await;
+        }
+        error
     }
 }
 impl Runtime {
@@ -125,9 +154,8 @@ impl Runtime {
             diag_error!("recover", "wait for previous watchdog failed: {error}");
             AppNotice::KernelUnavailable
         })?;
-        let had_snapshot=self.dir.join("proxy_snapshot.json").exists();
-        let restore=platform::restore_proxy(&self.dir);
-        self.state.recovered_proxy=had_snapshot && restore.is_ok();
+        let restore = platform::restore_proxy(&self.dir);
+        self.state.recovered_proxy = restore.as_ref().copied().unwrap_or(false);
         let process=if [process::CORE_PID_FILE,process::LEGACY_PID_FILE].iter().any(|file|self.dir.join(file).exists()){
             (||->io::Result<()>{process::recover_records(&self.dir,&platform::sidecar()?,&self.dir.join("runtime.yaml"))})()
                 .map_err(|e|{diag_error!("recover","orphan kernel recovery failed: {e}");AppNotice::KernelUnavailable})
@@ -137,7 +165,7 @@ impl Runtime {
             Ok(_) => self.state.helper_installed = true,
             Err(error) => diag_info!("recover", "helper status unavailable during startup recovery: {error:?}"),
         }
-        restore.and(process)
+        restore.map(|_| ()).and(process)
     }
     fn profile_path(&self,id:Uuid)->PathBuf{self.dir.join(format!("profile-{id}.json"))}
     pub fn profile(&self,id:Uuid)->Result<Profile,AppNotice>{
@@ -171,14 +199,27 @@ impl Runtime {
     pub async fn stop(&mut self,app:&AppHandle)->Result<(),AppNotice>{
         diag_info!("kernel","stopping connection (tun={}, system_proxy={}, helper={})",self.state.tun,self.state.system_proxy,matches!(self.kernel,Some(Kernel::Helper)));
         self.cancel_streams();
-        let proxy=platform::restore_proxy(&self.dir);
-        if proxy.is_ok(){self.state.system_proxy=false;}
-        let helper=if matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun {
+        let proxy = if self.state.system_proxy || self.owns_proxy.load(Ordering::Acquire) {
+            platform::restore_proxy(&self.dir).map(|_| ())
+        } else {
+            Ok(())
+        };
+        if proxy.is_ok(){
+            self.state.system_proxy=false;
+            self.owns_proxy.store(false, Ordering::Release);
+        }
+        let helper=if matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun || self.owns_helper.load(Ordering::Acquire) {
             Helper::call(Request::StopCore).await.map(|_|())
         }else{Ok(())};
-        if helper.is_ok(){self.state.tun=false;}
+        if helper.is_ok(){
+            self.state.tun=false;
+            self.owns_helper.store(false, Ordering::Release);
+        }
         let process=self.process.stop().map_err(|e|{diag_error!("kernel","process.stop failed: {e}");AppNotice::KernelUnavailable});
-        if process.is_ok() && !self.state.tun{self.kernel=None;}
+        if process.is_ok() {
+            self.owns_user_core.store(false, Ordering::Release);
+            if !self.state.tun{self.kernel=None;}
+        }
         self.state.running=self.kernel.is_some();
         if proxy.is_ok() && helper.is_ok() && process.is_ok() { self.disarm_if_idle(); }
         if !self.state.running {
@@ -203,10 +244,17 @@ impl Runtime {
         }
     }
 
+    pub fn clear_account_state(&mut self) {
+        self.account_id = None;
+        self.state.active_plan_name = None;
+        self.proxy_groups.clear();
+    }
+
     pub async fn handle_error(&mut self,app:&AppHandle,error:AppNotice)->AppNotice{
         diag_error!("runtime","handling error: {error:?}");
         if matches!(error,AppNotice::TokenReuseDetected|AppNotice::SessionExpired){
             self.authenticated=false;
+            self.clear_account_state();
             if let Err(cleanup)=self.stop(app).await{diag_error!("runtime","cleanup during auth error failed: {cleanup:?}");let _=app.emit("notice",cleanup);}
             let _=app.emit("session-ended",&error);
         }
@@ -350,7 +398,11 @@ impl Runtime {
             let status=Helper::call(Request::Status).await?;
             if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
             diag_info!("kernel","starting helper kernel (tun={}) port={}",prefs.preferred_tun,prefs.port);
-            Helper::call(Request::StartCore(kernel::options(profile,prefs,prefs.preferred_tun))).await?;
+            self.owns_helper.store(true, Ordering::Release);
+            if let Err(err) = Helper::call(Request::StartCore(kernel::options(profile,prefs,prefs.preferred_tun))).await {
+                self.owns_helper.store(false, Ordering::Release);
+                return Err(err);
+            }
             self.state.helper_installed=true;
             self.state.tun=prefs.preferred_tun;
             self.kernel=Some(Kernel::Helper);
@@ -360,14 +412,24 @@ impl Runtime {
             self.ensure_writable_cache_db();
             let endpoint=platform::write_config(profile,prefs,&self.dir)?;
             let sidecar=platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?;
-            self.process.start(&sidecar,&self.dir,&self.dir.join("runtime.yaml")).map_err(|e|{diag_error!("kernel","process.start failed: {e}");AppNotice::KernelUnavailable})?;
+            self.owns_user_core.store(true, Ordering::Release);
+            if let Err(e) = self.process.start(&sidecar,&self.dir,&self.dir.join("runtime.yaml")) {
+                self.owns_user_core.store(false, Ordering::Release);
+                diag_error!("kernel","process.start failed: {e}");
+                return Err(AppNotice::KernelUnavailable);
+            }
             self.kernel=Some(Kernel::User(endpoint.clone()));
             self.state.tun=false;
             MihomoClient{endpoint}.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
         }
         self.refresh_proxy_groups(profile,prefs,true).await?;
         if prefs.preferred_system_proxy{
-            platform::enable_proxy(&self.dir,prefs.port)?;self.state.system_proxy=true;
+            self.owns_proxy.store(true, Ordering::Release);
+            if let Err(err) = platform::enable_proxy(&self.dir,prefs.port) {
+                self.owns_proxy.store(false, Ordering::Release);
+                return Err(err);
+            }
+            self.state.system_proxy=true;
         }
         self.state.running=true;
         self.listen(app);
@@ -412,7 +474,16 @@ impl Runtime {
                     k.set_tun(next.preferred_tun).await?;
                     self.state.tun=next.preferred_tun;
                     if next.preferred_system_proxy!=self.state.system_proxy{
-                        if next.preferred_system_proxy{platform::enable_proxy(&self.dir,next.port)?;}else{platform::restore_proxy(&self.dir)?;}
+                        if next.preferred_system_proxy{
+                            self.owns_proxy.store(true, Ordering::Release);
+                            if let Err(err) = platform::enable_proxy(&self.dir,next.port) {
+                                self.owns_proxy.store(false, Ordering::Release);
+                                return Err(err);
+                            }
+                        }else{
+                            platform::restore_proxy(&self.dir)?;
+                            self.owns_proxy.store(false, Ordering::Release);
+                        }
                         self.state.system_proxy=next.preferred_system_proxy;
                     }
                 }else{
@@ -433,7 +504,16 @@ impl Runtime {
                     loaded_mode = true;
                 }
                 if next.preferred_system_proxy!=self.state.system_proxy{
-                    if next.preferred_system_proxy{platform::enable_proxy(&self.dir,next.port)?;}else{platform::restore_proxy(&self.dir)?;}
+                    if next.preferred_system_proxy{
+                        self.owns_proxy.store(true, Ordering::Release);
+                        if let Err(err) = platform::enable_proxy(&self.dir,next.port) {
+                            self.owns_proxy.store(false, Ordering::Release);
+                            return Err(err);
+                        }
+                    }else{
+                        platform::restore_proxy(&self.dir)?;
+                        self.owns_proxy.store(false, Ordering::Release);
+                    }
                     self.state.system_proxy=next.preferred_system_proxy;
                 }
             }
@@ -467,10 +547,16 @@ impl Runtime {
         let auth=app.state::<Auth>();
         let mut plan_name=None;
         if self.state.running && self.state.prefs.active_plan_id!=Some(id){
-            let (_, name)=self.eligible(app,Some(id)).await?;
+            let (_, name)=match self.eligible(app,Some(id)).await {
+                Ok(v) => v,
+                Err(err) => return Err(self.handle_error(app, err).await),
+            };
             plan_name=Some(name);
         }
-        let changed=ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
+        let changed=match ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await {
+            Ok(v) => v,
+            Err(err) => return Err(self.handle_error(app, err).await),
+        };
         let profile=self.profile(id)?;
         if changed || self.state.prefs.active_plan_id!=Some(id){
             self.reload(app,&profile.yaml,&self.state.prefs.clone()).await?;
@@ -612,9 +698,15 @@ impl Runtime {
     }
     pub async fn unbind(&mut self,app:&AppHandle,id:Uuid)->Result<(),AppNotice>{
         let auth=app.state::<Auth>();
-        let devices:DeviceList=decode(auth.session.devices().await?)?;
+        let raw_devices = match auth.session.devices().await {
+            Ok(v) => v,
+            Err(err) => return Err(self.handle_error(app, err).await),
+        };
+        let devices:DeviceList=decode(raw_devices)?;
         if self.state.running && devices.devices.iter().any(|d|d.id==id && d.is_current && d.membership_id.is_some() && d.membership_id==self.state.prefs.active_plan_id){self.stop(app).await?;}
-        auth.session.unbind_device(id).await?;
+        if let Err(err) = auth.session.unbind_device(id).await {
+            return Err(self.handle_error(app, err).await);
+        }
         self.review(app).await?;
         Ok(())
     }

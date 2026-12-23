@@ -114,6 +114,32 @@ pub enum HelperDaemonInstallState {
     #[serde(other)]
     Unknown,
 }
+pub const KEYRING_SERVICE: &str = if cfg!(debug_assertions) {
+    "link.aurelixes.desktop.dev"
+} else {
+    "link.aurelixes.desktop"
+};
+
+pub const USER_IPC_DIR_NAME: &str = if cfg!(debug_assertions) {
+    "aurelix-dev"
+} else {
+    "aurelix"
+};
+
+pub const USER_PIPE_PREFIX: &str = if cfg!(debug_assertions) {
+    r"\\.\pipe\aurelix-core-dev-"
+} else {
+    r"\\.\pipe\aurelix-core-"
+};
+
+pub fn isolate_app_data_dir(base: PathBuf) -> PathBuf {
+    if cfg!(debug_assertions) {
+        base.join("dev")
+    } else {
+        base
+    }
+}
+
 pub struct AppPaths {
     pub data: PathBuf,
 }

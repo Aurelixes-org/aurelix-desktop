@@ -140,6 +140,9 @@ fn process_creation_time(pid: u32) -> io::Result<u64> {
 
 impl Peer {
     pub fn pid(&self) -> u32 { self.pid }
+    pub fn same_process(&self, other: &Self) -> bool {
+        self.pid == other.pid && self.created == other.created
+    }
     pub fn alive(&self) -> Result<bool, AppNotice> {
         match process_creation_time(self.pid) {
             Ok(created) => Ok(created == self.created),
