@@ -11,6 +11,7 @@ let createRoot;
 let OverviewView;
 let useAccount;
 let useApp;
+let useProxies;
 let usePreferences;
 let catalog;
 let notice;
@@ -33,7 +34,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   server = await createServer({ server: { middlewareMode: true, ws: false, watch: null } });
   ({ OverviewView } = await server.ssrLoadModule("/src/views/OverviewView.tsx"));
-  ({ useAccount, useApp } = await server.ssrLoadModule("/src/stores/desktop.ts"));
+  ({ useAccount, useApp, useProxies } = await server.ssrLoadModule("/src/stores/desktop.ts"));
   ({ usePreferences } = await server.ssrLoadModule("/src/stores/preferences.ts"));
   ({ catalog, notice } = await server.ssrLoadModule("/src/i18n/catalog.ts"));
 });
@@ -63,12 +64,22 @@ function plan(membershipId, fields = {}) {
 
 const device = (id, membershipId, hwid) => ({ id, membershipId, hwid, deviceName: id });
 
-async function renderOverview(memberships, { language = "en", devices = [], activePlanId = null } = {}) {
+async function renderOverview(
+  memberships,
+  { language = "en", devices = [], activePlanId = null, groups = [], account = undefined, accountError = null, isLoadingAccount = false } = {},
+) {
   connectError = undefined;
   calls = [];
   usePreferences.setState({ language });
-  useAccount.setState({ account: { user: { status: "active" }, memberships }, devices });
-  useApp.setState({ error: null, desktop: { activePlanId, onboarded: true, debugLog: false } });
+  useAccount.setState({
+    account: account === undefined ? { user: { status: "active" }, memberships } : account,
+    devices,
+    authenticated: true,
+    isLoadingAccount,
+    accountError,
+  });
+  useApp.setState({ error: null, desktop: { activePlanId, onboarded: true, debugLog: false, selected: {}, mode: "rule" } });
+  useProxies.setState({ proxies: [], groups, pings: {} });
   document.body.innerHTML = "<main></main>";
   root = createRoot(document.querySelector("main"));
   await act(async () => root.render(createElement(OverviewView)));
@@ -130,13 +141,37 @@ test("legacy exhausted memberships remain visible without becoming connection ta
   const t = await renderOverview([
     plan("Exhausted", { serviceState: undefined }),
     plan("Connectable", { status: "applied", serviceState: "active" }),
-  ], { activePlanId: "Exhausted" });
+  ], {
+    activePlanId: "Exhausted",
+    groups: [{ name: "Proxy", type: "select", proxies: ["HK-01"] }],
+  });
   button(`${t.planTabPlans} (2)`);
   const cards = [...document.querySelectorAll("article.plan")];
   assert.equal(cards.length, 2);
   assert.equal(cards[1].querySelector("header button").textContent, t.planSyncAndApply);
   await act(async () => button(t.overviewConnect).click());
   assert.deepEqual(calls, [["connect", { id: "Connectable" }]]);
+});
+
+test("connect prompts user to sync nodes when active plan has no synced nodes", async () => {
+  const t = await renderOverview([
+    plan("Connectable", { status: "applied", serviceState: "active" }),
+  ], { language: "zh-Hans", activePlanId: null, groups: [] });
+  await act(async () => button(t.overviewConnect).click());
+  assert.deepEqual(calls, []);
+  assert.deepEqual(useApp.getState().error, { kind: "nodesNotSynced" });
+  assert.match(notice("zh-Hans", useApp.getState().error), /同步并应用/);
+});
+
+test("overview shows retry action instead of spinning forever when initial account fetch fails", async () => {
+  const t = await renderOverview([], {
+    language: "zh-Hans",
+    account: null,
+    accountError: { kind: "networkError", detail: "" },
+    isLoadingAccount: false,
+  });
+  const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t.refresh);
+  assert.ok(retryBtn, "Expected retry refresh button when account load failed");
 });
 
 test("expired and terminal memberships stay hidden", async () => {

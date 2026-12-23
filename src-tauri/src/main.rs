@@ -144,6 +144,8 @@ fn main() {
                             if let Err(err) = runtime.sync(&sync_handle, plan_id).await {
                                 diag_error!("hourly-sync", "hourly sync failed for plan {plan_id}: {err:?}");
                             }
+                        } else if let Err(err) = runtime.review(&sync_handle).await {
+                            diag_warn!("hourly-sync", "hourly review to discover active plan failed: {err:?}");
                         }
                     }
                 }
@@ -188,10 +190,19 @@ fn main() {
                     if controller.exiting.load(Ordering::Acquire) {
                         return;
                     }
-                    let mut runtime = controller.runtime.lock().await;
-                    if runtime.authenticated && runtime.focus_due() {
-                        if let Err(err) = runtime.review(&handle).await {
-                            diag_warn!("focus", "window-focus review failed: {err:?}");
+                    let should_review = {
+                        let runtime = controller.runtime.lock().await;
+                        runtime.authenticated
+                    } || match handle.try_state::<auth::Auth>() {
+                        Some(auth) => auth.session.has_session().await,
+                        None => false,
+                    };
+                    if should_review {
+                        let mut runtime = controller.runtime.lock().await;
+                        if runtime.focus_due() {
+                            if let Err(err) = runtime.review(&handle).await {
+                                diag_warn!("focus", "window-focus review failed: {err:?}");
+                            }
                         }
                     }
                 });

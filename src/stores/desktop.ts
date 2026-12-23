@@ -139,6 +139,8 @@ interface AccountStoreState {
   devices: DeviceList['devices'];
   authenticated: boolean;
   isRestoringSession: boolean;
+  isLoadingAccount: boolean;
+  accountError: unknown;
 }
 
 export const useApp = create<AppStoreState>(() => ({
@@ -156,6 +158,8 @@ export const useAccount = create<AccountStoreState>(() => ({
   devices: [],
   authenticated: false,
   isRestoringSession: isTauri(),
+  isLoadingAccount: false,
+  accountError: null,
 }));
 
 export const useProxies = create<ProxyList & { pings: Record<string, number | null | 'pending'> }>(() => ({
@@ -209,6 +213,8 @@ export function clearSession() {
     devices: [],
     authenticated: false,
     isRestoringSession: false,
+    isLoadingAccount: false,
+    accountError: null,
   });
   useProxies.setState({ proxies: [], groups: [], pings: {} });
   useLogs.setState({ entries: [] });
@@ -293,6 +299,7 @@ export async function refreshDevices(expectedUserId?: string) {
 export async function refresh() {
   const ix = ++refreshSeq;
   refreshInFlight++;
+  useAccount.setState({ isLoadingAccount: true, accountError: null });
   try {
     const account = await command<unknown>('account');
     if (!clientAccountSummarySchema(account)) {
@@ -301,8 +308,22 @@ export async function refresh() {
     if (ix !== refreshSeq) return;
     const prior = useAccount.getState().account;
     if (prior && prior.user.id !== account.user.id) clearSession();
-    useAccount.setState({ account, authenticated: true, isRestoringSession: false });
+    useAccount.setState({
+      account,
+      authenticated: true,
+      isRestoringSession: false,
+      isLoadingAccount: false,
+      accountError: null,
+    });
     await refreshDevices(account.user.id);
+  } catch (err) {
+    if (ix === refreshSeq) {
+      useAccount.setState((state) => ({
+        isLoadingAccount: false,
+        accountError: state.account ? null : err,
+      }));
+    }
+    throw err;
   } finally {
     refreshInFlight = Math.max(0, refreshInFlight - 1);
   }
@@ -443,7 +464,7 @@ export function startDesktopListeners() {
       useConnections.setState({ connections: [], uploadTotal: 0, downloadTotal: 0 });
     }
     const planOrRunChanged = prior && (desktop.activePlanId !== prior.activePlanId || desktop.running !== prior.running);
-    if (planOrRunChanged && useAccount.getState().account) {
+    if (planOrRunChanged && useAccount.getState().authenticated) {
       void loadProxies().catch(report);
       if (!prior.running && desktop.running) {
         void refresh().catch((err) => diagWarn('account', 'post-connect refresh failed', err));
@@ -472,8 +493,13 @@ export function startDesktopListeners() {
   });
 
   register<unknown>('account-updated', (value) => {
-    if (clientAccountSummarySchema(value) && value.user.id === useAccount.getState().account?.user.id) {
-      useAccount.setState({ account: value });
+    const current = useAccount.getState();
+    if (
+      clientAccountSummarySchema(value)
+      && current.authenticated
+      && (!current.account || value.user.id === current.account.user.id)
+    ) {
+      useAccount.setState({ account: value, isLoadingAccount: false, accountError: null });
       if (refreshInFlight === 0 && !useApp.getState().desktop?.running) {
         void refreshDevices(value.user.id).catch((err) => {
           diagWarn('devices', 'background device refresh failed', err);
@@ -489,7 +515,7 @@ export function startDesktopListeners() {
   });
 
   register('proxies-updated', () => {
-    if (useAccount.getState().account) {
+    if (useAccount.getState().authenticated) {
       void loadProxies().catch(report);
     }
   });
@@ -524,6 +550,31 @@ export function startDesktopListeners() {
     if (!closed && !stateReceived) applyDesktop(s);
   }).catch(report);
 
+  async function loadInitialAccount() {
+    const retryDelaysMs = [0, 2000, 5000, 10000];
+    for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+      const state = useAccount.getState();
+      if (closed || !state.authenticated || state.account) return;
+      const delay = retryDelaysMs[attempt];
+      if (delay > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+      }
+      const latest = useAccount.getState();
+      if (closed || !latest.authenticated || latest.account) return;
+      try {
+        await refresh();
+        return;
+      } catch (e) {
+        const kind = (e as AppNotice)?.kind;
+        if (closed || kind === 'sessionExpired' || kind === 'tokenReuseDetected') return;
+        diagWarn('account', `initial account load failed (attempt ${attempt + 1}/${retryDelaysMs.length})`, e);
+        if (attempt === retryDelaysMs.length - 1) {
+          report(e);
+        }
+      }
+    }
+  }
+
   void command<boolean>('has_session')
     .catch((err) => {
       diagWarn('auth', 'has_session check failed', err);
@@ -532,15 +583,34 @@ export function startDesktopListeners() {
     .then((hasLocal) => {
       if (closed) return;
       if (hasLocal) {
-        useAccount.setState({ authenticated: true, isRestoringSession: false });
-        void refresh().catch((e) => {
-          if (!closed && e?.kind !== 'sessionExpired') report(e);
+        useAccount.setState({
+          authenticated: true,
+          isRestoringSession: false,
+          isLoadingAccount: true,
+          accountError: null,
         });
+        void loadInitialAccount();
       } else {
-        useAccount.setState({ authenticated: false, isRestoringSession: false });
+        useAccount.setState({
+          authenticated: false,
+          isRestoringSession: false,
+          isLoadingAccount: false,
+          accountError: null,
+        });
       }
     });
 
+  const onFocus = () => {
+    const state = useAccount.getState();
+    if (!closed && state.authenticated && !state.account && !state.isLoadingAccount) {
+      void refresh().catch((err) => {
+        const kind = (err as AppNotice)?.kind;
+        if (!closed && kind !== 'sessionExpired' && kind !== 'tokenReuseDetected') {
+          report(err);
+        }
+      });
+    }
+  };
   const onError = (e: ErrorEvent) => {
     diagError('window', e.message, e.error);
   };
@@ -548,9 +618,11 @@ export function startDesktopListeners() {
     diagError('promise', e.reason);
   };
 
+  window.addEventListener('focus', onFocus);
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
   cleanups.push(() => {
+    window.removeEventListener('focus', onFocus);
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onRejection);
   });

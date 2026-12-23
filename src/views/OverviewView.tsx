@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, ChevronDown, Check, Laptop, RefreshCw, Terminal, Users } from 'lucide-react';
 import type { Account, DeviceList } from '../contracts/validators.js';
 import { bytes, date, fmt, useCopy } from '../i18n/format';
+import { notice } from '../i18n/catalog';
 import { displayNode } from '../i18n/displayNode';
 import {
   Dialog,
@@ -60,11 +61,16 @@ function Hero({ plans }: { plans: Plan[] }) {
 
   const id = plans.find((p) => p.membershipId === s?.activePlanId)?.membershipId ?? plans[0]?.membershipId;
   const selected = groups[0] && (s?.selected[groups[0].name] ?? groups[0].proxies[0]);
+  const needsNodeSync = Boolean(id && s?.mode !== 'direct' && !selected);
   const mainBusy = !s || s.busy || action.busy;
   const toggleBusy = mainBusy || subAction.busy;
 
   async function connect(tun?: boolean) {
     if (!id) return command('connect', { id: null });
+    if (needsNodeSync) {
+      report({ kind: 'nodesNotSynced' });
+      return;
+    }
     if (tun === true) await command('helper_install', { install: true });
     if (tun !== undefined) await preferences({ onboarded: true });
     await command('connect', { id, ...(tun === undefined ? {} : { tun, systemProxy: true }) });
@@ -99,6 +105,10 @@ function Hero({ plans }: { plans: Plan[] }) {
           className={s?.running ? 'danger' : 'primary'}
           disabled={mainBusy}
           onClick={() => {
+            if (!s?.running && needsNodeSync) {
+              report({ kind: 'nodesNotSynced' });
+              return;
+            }
             if (id && !s?.running && !s?.onboarded && !s?.helperInstalled) {
               setOnboarding(true);
               return;
@@ -120,7 +130,14 @@ function Hero({ plans }: { plans: Plan[] }) {
             label={t.overviewSystemProxyLabel}
             checked={systemProxyChecked}
             disabled={toggleBusy}
-            change={() => runSub(() => preferences({ systemProxy: !systemProxyChecked }))}
+            change={() => runSub(async () => {
+              const enabled = !systemProxyChecked;
+              if (enabled && !s?.running && needsNodeSync) {
+                report({ kind: 'nodesNotSynced' });
+                return;
+              }
+              await preferences({ systemProxy: enabled });
+            })}
           />
           <Toggle
             label={t.overviewTunModeLabel}
@@ -129,6 +146,10 @@ function Hero({ plans }: { plans: Plan[] }) {
             change={() => runSub(async () => {
               const enabled = !tunChecked;
               if (enabled && !s?.running && !id) return connect();
+              if (enabled && !s?.running && needsNodeSync) {
+                report({ kind: 'nodesNotSynced' });
+                return;
+              }
               if (enabled && !s?.helperInstalled) await command('helper_install', { install: true });
               await preferences({ tun: enabled });
             })}
@@ -453,17 +474,35 @@ function Plans({ account, plans }: { account: Account; plans: Plan[] }) {
 }
 
 export function OverviewView() {
-  const { t } = useCopy();
+  const { locale, t } = useCopy();
   const account = useAccount((s) => s.account);
+  const isLoadingAccount = useAccount((s) => s.isLoadingAccount);
+  const accountError = useAccount((s) => s.accountError);
+  const retryAction = useAction();
+
   if (!account) {
+    const loading = isLoadingAccount || retryAction.busy || !accountError;
     return (
       <Page title="navOverview">
         <Upgrade />
         <Hero plans={[]} />
         <Panel>
-          <div className="inline">
-            <Spinner />
-            <span>{t.loading}</span>
+          <div className="row">
+            <div className="inline">
+              {loading && <Spinner />}
+              <span>{loading ? t.loading : notice(locale, accountError)}</span>
+            </div>
+            {!loading && (
+              <button
+                type="button"
+                className="compact"
+                onClick={() => void retryAction.run(refresh)}
+              >
+                <RefreshCw size={13} />
+                {' '}
+                {t.refresh}
+              </button>
+            )}
           </div>
         </Panel>
       </Page>

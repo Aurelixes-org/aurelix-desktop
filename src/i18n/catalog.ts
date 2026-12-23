@@ -585,6 +585,7 @@ const notices = {
       '系统网络服务已安装，但未能及时启动，请稍后重试或在系统设置中检查后台项目。',
     signInRequiredToSync: '请先登录账号后再同步订阅。',
     noActiveMembershipToSync: '当前账号没有可同步的生效套餐。',
+    nodesNotSynced: '节点配置尚未同步，请先在下方套餐卡片点击“同步并应用”更新配置。',
     invalidCredentials: '邮箱或密码不正确，请重试。',
     sessionExpired: '登录状态已失效，请重新登录。',
     oauthSecurityFailed: '第三方登录安全校验失败，请重试。',
@@ -637,6 +638,8 @@ const notices = {
     signInRequiredToSync: 'Please sign in before syncing your subscription.',
     noActiveMembershipToSync:
       'No active plan available to sync on this account.',
+    nodesNotSynced:
+      'Node configuration is not synced yet. Please click "Sync & Apply" on your plan below.',
     invalidCredentials: 'Invalid email or password. Please try again.',
     sessionExpired: 'Your session has expired. Please sign in again.',
     oauthSecurityFailed:

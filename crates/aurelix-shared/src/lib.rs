@@ -41,6 +41,7 @@ pub enum AppNotice {
     HelperDaemonDidNotStart,
     SignInRequiredToSync,
     NoActiveMembershipToSync,
+    NodesNotSynced,
     InvalidCredentials,
     SessionExpired,
     OauthSecurityFailed,

@@ -33,6 +33,7 @@ pub struct AppController {
     pub probes:Semaphore,
     pub exiting:AtomicBool,
     pub exit_ready:AtomicBool,
+    pub auto_sync_in_flight:AtomicBool,
 }
 pub struct Runtime {
     pub state:DesktopState,
@@ -102,6 +103,7 @@ impl AppController {
             probes: Semaphore::new(8),
             exiting: AtomicBool::new(false),
             exit_ready: AtomicBool::new(false),
+            auto_sync_in_flight: AtomicBool::new(false),
         };
         Ok((controller, recovery))
     }
@@ -142,6 +144,13 @@ impl Runtime {
         ProfileManager::load(&self.profile_path(id))
             .map_err(|e|{diag_error!("profile","load profile-{id}.json failed: {e}");AppNotice::InvalidConfigYAML})?
             .ok_or_else(||{diag_warn!("profile","profile-{id}.json not found");AppNotice::SignInRequiredToSync})
+    }
+    fn has_valid_profile(&self,id:Uuid)->bool{
+        ProfileManager::load(&self.profile_path(id))
+            .ok()
+            .flatten()
+            .and_then(|profile|MihomoYAMLProxyParser::parse(&profile.yaml).ok())
+            .is_some_and(|parsed|!parsed.proxies.is_empty() || !parsed.groups.is_empty())
     }
     fn cancel_streams(&mut self){
         for stream in self.streams.drain(..){stream.abort()}
@@ -233,8 +242,17 @@ impl Runtime {
     }
     async fn connect_inner(&mut self,app:&AppHandle,id:Option<Uuid>,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
         let (id,name)=self.eligible(app,id).await?;
+        if self.state.prefs.mode != ProxyMode::Direct && !self.has_valid_profile(id) {
+            diag_warn!("connect","blocking connect for plan {id}: local node profile is not synced");
+            return Err(AppNotice::NodesNotSynced);
+        }
         let auth=app.state::<Auth>();
-        ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
+        if let Err(err) = ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await {
+            if !self.has_valid_profile(id) {
+                return Err(err);
+            }
+            diag_warn!("connect","pre-connect ETag sync failed for plan {id}, continuing with cached profile: {err:?}");
+        }
         let profile=self.profile(id)?;
         let mut next=self.state.prefs.clone();
         if let Some(tun)=tun{next.preferred_tun=tun;}
@@ -517,38 +535,78 @@ impl Runtime {
                 if let Err(error) = result { diag_warn!("proxy-selection", "load cached selector groups failed: {error:?}"); }
             }
         }
-        let login_sync_target=if (!was_authenticated || switched_account) && !self.state.running {
+        let auto_sync_target=if !self.state.running {
             account
                 .active_plan(self.state.prefs.active_plan_id,now)
-                .map(|plan|(self.account_id.clone(),plan.membership_id,plan.plan_name.clone()))
+                .and_then(|plan|{
+                    let missing_local=!self.has_valid_profile(plan.membership_id);
+                    let needs_switch=self.state.prefs.active_plan_id!=Some(plan.membership_id);
+                    let initial_check=!was_authenticated || switched_account;
+                    if initial_check || missing_local || needs_switch {
+                        Some((
+                            self.account_id.clone(),
+                            plan.membership_id,
+                            plan.plan_name.clone(),
+                            missing_local || needs_switch,
+                        ))
+                    } else {
+                        None
+                    }
+                })
         }else{None};
         self.publish(app);
         let _=app.emit("account-updated",&value);
         if let Some(devices)=&raw_devices{
             let _=app.emit("devices-updated",devices);
         }
-        if let Some((expected_account,plan_id,plan_name))=login_sync_target{
-            diag_info!("sync","scheduling background login auto-sync for active plan {plan_id} ({plan_name})");
-            let handle=app.clone();
-            tauri::async_runtime::spawn(async move{
-                let controller=handle.state::<AppController>();
-                if controller.exiting.load(Ordering::Acquire){return;}
-                let mut runtime=controller.runtime.lock().await;
-                if !runtime.authenticated || runtime.account_id!=expected_account || runtime.state.running{return;}
-                match runtime.sync(&handle,plan_id).await{
-                    Ok(())=>{
-                        diag_info!("sync","background login auto-sync succeeded for plan {plan_id}");
-                        if runtime.state.prefs.active_plan_id==Some(plan_id) && runtime.state.active_plan_name.as_deref()!=Some(plan_name.as_str()){
-                            runtime.state.active_plan_name=Some(plan_name);
-                            runtime.publish(&handle);
+        if let Some((expected_account,plan_id,plan_name,must_have_profile))=auto_sync_target{
+            let controller=app.state::<AppController>();
+            if controller.auto_sync_in_flight.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).is_ok() {
+                diag_info!("sync","scheduling background auto-sync for active plan {plan_id} ({plan_name}) must_have_profile={must_have_profile}");
+                let handle=app.clone();
+                tauri::async_runtime::spawn(async move{
+                    struct Guard<'a>(&'a AtomicBool);
+                    impl Drop for Guard<'_> {
+                        fn drop(&mut self) { self.0.store(false, Ordering::Release); }
+                    }
+                    let controller=handle.state::<AppController>();
+                    let _guard=Guard(&controller.auto_sync_in_flight);
+                    let retry_delays: &[u64] = if must_have_profile { &[0, 2, 5, 10] } else { &[0] };
+                    for (attempt, delay_secs) in retry_delays.iter().copied().enumerate() {
+                        if delay_secs > 0 {
+                            tokio::time::sleep(Duration::from_secs(delay_secs)).await;
+                        }
+                        if controller.exiting.load(Ordering::Acquire){return;}
+                        let mut runtime=controller.runtime.lock().await;
+                        if !runtime.authenticated || runtime.account_id!=expected_account || runtime.state.running{return;}
+                        match runtime.sync(&handle,plan_id).await{
+                            Ok(())=>{
+                                diag_info!("sync","background auto-sync succeeded for plan {plan_id} (attempt {})", attempt + 1);
+                                if runtime.state.prefs.active_plan_id==Some(plan_id) && runtime.state.active_plan_name.as_deref()!=Some(plan_name.as_str()){
+                                    runtime.state.active_plan_name=Some(plan_name);
+                                    runtime.publish(&handle);
+                                }
+                                return;
+                            }
+                            Err(err)=>{
+                                diag_error!("sync","background auto-sync failed for plan {plan_id} (attempt {}): {err:?}", attempt + 1);
+                                let fatal=matches!(
+                                    err,
+                                    AppNotice::TokenReuseDetected
+                                        | AppNotice::SessionExpired
+                                        | AppNotice::AccountDisabled
+                                        | AppNotice::NoActivePlan
+                                        | AppNotice::PlanInactive
+                                );
+                                let _=runtime.handle_error(&handle,err).await;
+                                if fatal {
+                                    return;
+                                }
+                            }
                         }
                     }
-                    Err(err)=>{
-                        diag_error!("sync","background login auto-sync failed for plan {plan_id}: {err:?}");
-                        let _=runtime.handle_error(&handle,err).await;
-                    }
-                }
-            });
+                });
+            }
         }
         Ok(value)
     }
