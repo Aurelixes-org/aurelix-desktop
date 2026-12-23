@@ -20,6 +20,12 @@ import {
   useAction,
 } from '../components/common';
 import { command, loadProxies, preferences, refresh, report, useAccount, useApp, useProxies } from '../stores/desktop';
+import {
+  computePlanQuotaBreakdown,
+  currentMonthTrafficPackDebitedBytes,
+  displayDirections,
+  parseBytes,
+} from '../lib/quota';
 
 type Plan = Account['memberships'][number];
 type BoundDevice = DeviceList['devices'][number];
@@ -243,25 +249,34 @@ function AccountCard({ account, plans }: { account: Account; plans: Plan[] }) {
   );
 }
 
-function Progress({
-  used,
-  total,
+type ProgressTone = 'accent' | 'warning' | 'danger';
+
+function QuotaProgressBar({
+  fraction,
+  hasUsage,
+  tone,
   label,
-  quotaExhausted = false,
 }: {
-  used: bigint;
-  total: bigint;
+  fraction: number;
+  hasUsage: boolean;
+  tone: ProgressTone;
   label: string;
-  quotaExhausted?: boolean;
 }) {
-  const percent = total > 0n ? Number(10000n * used / total) / 100 : 0;
+  const pct = hasUsage ? Math.max(0, Math.min(100, fraction * 100)) : 0;
   return (
-    <progress
-      className={quotaExhausted ? 'danger' : undefined}
-      max={100}
-      value={quotaExhausted ? 100 : Math.max(0, Math.min(100, percent))}
+    <div
+      className={`quota-bar ${tone}`}
+      role="progressbar"
       aria-label={label}
-    />
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct)}
+    >
+      <div
+        className={`quota-bar-fill ${tone}${hasUsage ? ' has-usage' : ''}`}
+        style={{ width: hasUsage ? `${pct}%` : '0%' }}
+      />
+    </div>
   );
 }
 
@@ -322,7 +337,17 @@ function Devices({ plan }: { plan: Plan }) {
   );
 }
 
-function PlanCard({ plan, packBalance }: { plan: Plan; packBalance: bigint }) {
+function PlanCard({
+  plan,
+  trafficAccount,
+  trafficPackDebitedBytes,
+  onOpenTrafficPacks,
+}: {
+  plan: Plan;
+  trafficAccount: Account['traffic'] | null | undefined;
+  trafficPackDebitedBytes: bigint | null;
+  onOpenTrafficPacks: () => void;
+}) {
   const { t, locale } = useCopy();
   const activeId = useApp((s) => s.desktop?.activePlanId);
   const action = useAction();
@@ -334,10 +359,22 @@ function PlanCard({ plan, packBalance }: { plan: Plan; packBalance: bigint }) {
     return () => clearTimeout(timer);
   }, [done]);
 
-  const used = BigInt(plan.usedTrafficBytes ?? 0);
-  const total = BigInt(plan.monthlyTrafficBytes ?? 0);
   const synced = activeId === plan.membershipId;
   const quotaExhausted = plan.status === 'quota-exhausted';
+  const quota = computePlanQuotaBreakdown(plan, {
+    trafficPackDebitedBytes,
+    trafficAccount,
+  });
+  const hasTrafficPackReserve = parseBytes(trafficAccount?.balanceBytes) > 0n;
+
+  const baseFillTone: ProgressTone = quota
+    ? (quotaExhausted || (quota.isBaseExhausted && !hasTrafficPackReserve)
+        ? 'danger'
+        : (quota.isBaseExhausted || quota.baseUsageFraction > 0.85 ? 'warning' : 'accent'))
+    : 'accent';
+  const baseExhaustedTone: 'danger' | 'warning' = (quotaExhausted || !hasTrafficPackReserve)
+    ? 'danger'
+    : 'warning';
 
   const summary = [
     plan.planType && (plan.planType === 'dedicated' ? t.planTypeDedicated : t.planTypeShared),
@@ -383,27 +420,86 @@ function PlanCard({ plan, packBalance }: { plan: Plan; packBalance: bigint }) {
             )}
       </header>
       <p>{summary}</p>
-      <div className="row sub mono">
-        <span>{fmt(t.planUsedFormat, bytes(used, locale), total > 0n ? bytes(total, locale) : t.unlimited)}</span>
-        {plan.usage && (
-          <span>
-            ↑
-            {' '}
-            {bytes(plan.usage.billedUplinkBytes, locale)}
-            {'\u3000↓ '}
-            {bytes(plan.usage.billedDownlinkBytes, locale)}
-          </span>
-        )}
-      </div>
-      <Progress label={t.planSectionTitle} used={used} total={total} quotaExhausted={quotaExhausted} />
-      {total > 0n && used > total && (
-        <p className="warning">
-          {fmt(
-            packBalance > 0n ? t.planOverageTrafficPackFormat : t.planOverageBaseFormat,
-            bytes(used - total, locale)
+      {quota
+        ? (
+            <div className="quota-section">
+              <div className="row quota-header">
+                <span className="quota-title">{t.planBaseTrafficLabel}</span>
+                <span className="quota-stats mono">
+                  <span className={quota.isBaseExhausted ? `quota-stat-${baseExhaustedTone}` : 'quota-stat-primary'}>
+                    {fmt(t.planUsedFormat, bytes(quota.baseUsedBytes, locale), bytes(quota.baseTotalBytes, locale))}
+                  </span>
+                  <span className="quota-sep" aria-hidden="true">·</span>
+                  <span className={quota.isBaseExhausted ? `quota-stat-${baseExhaustedTone}` : 'quota-stat-muted'}>
+                    {quota.isBaseExhausted
+                      ? t.planQuotaDepletedLabel
+                      : fmt(t.planRemainingFormat, bytes(quota.baseRemainingBytes, locale))}
+                  </span>
+                </span>
+              </div>
+              <QuotaProgressBar
+                fraction={quotaExhausted ? 1 : quota.baseUsageFraction}
+                hasUsage={quotaExhausted || quota.baseUsedBytes > 0n}
+                tone={baseFillTone}
+                label={t.planBaseTrafficLabel}
+              />
+              <div className="row sub mono quota-footer">
+                <span className={`quota-total${locale === 'zh-Hans' ? ' compact-gap' : ''}`}>
+                  <span>{fmt(t.planTotalUsedFormat, bytes(quota.displayTotalUsedBytes, locale))}</span>
+                  {quota.trafficPackUsedBytes > 0n && (
+                    <button
+                      type="button"
+                      className="quota-breakdown-link"
+                      title={t.planTabTrafficPacks}
+                      onClick={onOpenTrafficPacks}
+                    >
+                      {fmt(
+                        t.planTotalBreakdownFormat,
+                        bytes(quota.baseUsedBytes, locale),
+                        bytes(quota.trafficPackUsedBytes, locale)
+                      )}
+                    </button>
+                  )}
+                </span>
+                {plan.usage && (() => {
+                  const directions = displayDirections(
+                    quota,
+                    plan.usage.billedUplinkBytes,
+                    plan.usage.billedDownlinkBytes
+                  );
+                  return (
+                    <span>
+                      ↑
+                      {' '}
+                      {bytes(directions.uplink, locale)}
+                      {'\u3000↓ '}
+                      {bytes(directions.downlink, locale)}
+                    </span>
+                  );
+                })()}
+              </div>
+            </div>
+          )
+        : (
+            <div className="row sub mono">
+              <span>
+                {fmt(
+                  t.planUsedFormat,
+                  bytes(parseBytes(plan.usedTrafficBytes ?? plan.usage?.billedTotalBytes), locale),
+                  t.unlimited
+                )}
+              </span>
+              {plan.usage && (
+                <span>
+                  ↑
+                  {' '}
+                  {bytes(plan.usage.billedUplinkBytes, locale)}
+                  {'\u3000↓ '}
+                  {bytes(plan.usage.billedDownlinkBytes, locale)}
+                </span>
+              )}
+            </div>
           )}
-        </p>
-      )}
       <Devices plan={plan} />
     </article>
   );
@@ -412,8 +508,9 @@ function PlanCard({ plan, packBalance }: { plan: Plan; packBalance: bigint }) {
 function Plans({ account, plans }: { account: Account; plans: Plan[] }) {
   const { t, locale } = useCopy();
   const [tab, setTab] = useState<'plans' | 'packs'>('plans');
+  const monthlyTrafficPackDebits = useAccount((s) => s.monthlyTrafficPackDebits);
   const packs = account.traffic?.entries?.filter((p) => p.kind === 'purchase') ?? [];
-  const balance = BigInt(account.traffic?.balanceBytes ?? 0);
+  const balance = parseBytes(account.traffic?.balanceBytes);
 
   return (
     <Panel>
@@ -434,7 +531,18 @@ function Plans({ account, plans }: { account: Account; plans: Plan[] }) {
       {tab === 'plans'
         ? (
             plans.length
-              ? plans.map((plan) => <PlanCard key={plan.membershipId} plan={plan} packBalance={balance} />)
+              ? plans.map((plan) => (
+                  <PlanCard
+                    key={plan.membershipId}
+                    plan={plan}
+                    trafficAccount={account.traffic}
+                    trafficPackDebitedBytes={currentMonthTrafficPackDebitedBytes(
+                      monthlyTrafficPackDebits,
+                      plan.membershipId
+                    )}
+                    onOpenTrafficPacks={() => setTab('packs')}
+                  />
+                ))
               : <Empty title={t.planEmptyTitle} detail={t.planEmptySubtitle} />
           )
         : (
@@ -442,15 +550,27 @@ function Plans({ account, plans }: { account: Account; plans: Plan[] }) {
               <p className="mono">{fmt(t.trafficPackTotalRemainingFormat, bytes(balance, locale))}</p>
               {packs.length
                 ? packs.map((p) => {
-                    const total = BigInt(p.deltaBytes);
-                    const remaining = BigInt(p.remainingBytes);
-                    const used = total - remaining;
+                    const total = parseBytes(p.deltaBytes);
+                    const remaining = parseBytes(p.remainingBytes);
+                    const used = total > remaining ? total - remaining : 0n;
+                    const isAvailable = remaining > 0n;
+                    const usageFraction = total > 0n
+                      ? Math.min(1, Math.max(0, Number((1_000_000n * used) / total) / 1_000_000))
+                      : 0;
+                    const packTone: ProgressTone = !isAvailable
+                      ? 'danger'
+                      : (usageFraction > 0.85 ? 'warning' : 'accent');
                     return (
                       <article className="plan" key={p.operationId}>
-                        <div className="inline">
-                          <strong>{fmt(t.trafficPackItemTitleFormat, bytes(total, locale))}</strong>
-                          <span className={'badge ' + (remaining > 0 ? 'green' : '')}>
-                            {remaining > 0 ? t.trafficPackAvailableBadge : t.trafficPackDepletedBadge}
+                        <div className="row">
+                          <div className="inline">
+                            <strong>{fmt(t.trafficPackItemTitleFormat, bytes(total, locale))}</strong>
+                            <span className={`badge ${isAvailable ? 'green' : 'danger'}`}>
+                              {isAvailable ? t.trafficPackAvailableBadge : t.trafficPackDepletedBadge}
+                            </span>
+                          </div>
+                          <span className={`mono pack-remaining ${isAvailable ? 'available' : 'depleted'}`}>
+                            {fmt(t.planRemainingFormat, bytes(remaining, locale))}
                           </span>
                         </div>
                         <p>
@@ -458,11 +578,20 @@ function Plans({ account, plans }: { account: Account; plans: Plan[] }) {
                           {' · '}
                           {date(p.createdAt, locale)}
                         </p>
-                        <div className="row sub">
-                          <span>{fmt(t.planRemainingFormat, bytes(remaining, locale))}</span>
-                          <span>{fmt(t.planUsedFormat, bytes(used, locale), bytes(total, locale))}</span>
+                        <div className="quota-section">
+                          <QuotaProgressBar
+                            fraction={usageFraction}
+                            hasUsage={used > 0n}
+                            tone={packTone}
+                            label={t.planTabTrafficPacks}
+                          />
+                          <div className="row sub mono">
+                            <span>{fmt(t.planUsedFormat, bytes(used, locale), bytes(total, locale))}</span>
+                            <span className={isAvailable ? undefined : 'pack-remaining-depleted'}>
+                              {fmt(t.planRemainingFormat, bytes(remaining, locale))}
+                            </span>
+                          </div>
                         </div>
-                        <Progress used={used} total={total} label={t.planTabTrafficPacks} />
                       </article>
                     );
                   })

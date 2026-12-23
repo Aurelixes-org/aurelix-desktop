@@ -48,6 +48,7 @@ fn main() {
             commands::desktop_state,
             commands::account,
             commands::devices,
+            commands::traffic_usage,
             commands::connect,
             commands::disconnect,
             commands::set_preferences,

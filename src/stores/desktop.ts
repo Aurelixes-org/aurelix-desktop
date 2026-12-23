@@ -8,6 +8,11 @@ import {
   type DeviceList,
 } from '../contracts/validators.js';
 import type { AppNotice } from '../i18n/catalog';
+import {
+  debitedBytesByMembership,
+  overagePeriodsByMembership,
+  type TrafficUsageEntry,
+} from '../lib/quota';
 
 export type Mode = 'rule' | 'global' | 'direct';
 
@@ -136,6 +141,7 @@ interface AppStoreState {
 
 interface AccountStoreState {
   account: Account | null;
+  monthlyTrafficPackDebits: Record<string, bigint> | null;
   devices: DeviceList['devices'];
   authenticated: boolean;
   isRestoringSession: boolean;
@@ -155,6 +161,7 @@ export const useApp = create<AppStoreState>(() => ({
 
 export const useAccount = create<AccountStoreState>(() => ({
   account: null,
+  monthlyTrafficPackDebits: null,
   devices: [],
   authenticated: false,
   isRestoringSession: isTauri(),
@@ -188,6 +195,7 @@ let logIndex = 0;
 let generation = 0;
 let refreshSeq = 0;
 let deviceSeq = 0;
+let trafficUsageSeq = 0;
 let refreshInFlight = 0;
 let proxySeq = 0;
 
@@ -206,10 +214,12 @@ export function clearSession() {
   generation++;
   refreshSeq++;
   deviceSeq++;
+  trafficUsageSeq++;
   proxySeq++;
   resetSelections();
   useAccount.setState({
     account: null,
+    monthlyTrafficPackDebits: null,
     devices: [],
     authenticated: false,
     isRestoringSession: false,
@@ -296,6 +306,40 @@ export async function refreshDevices(expectedUserId?: string) {
   useAccount.setState({ devices: devices.devices });
 }
 
+export async function refreshTrafficUsage(account: Account) {
+  const seq = ++trafficUsageSeq;
+  const epoch = generation;
+  const expectedUserId = account.user.id;
+  const overagePeriods = overagePeriodsByMembership(account.memberships);
+  const periods = Object.values(overagePeriods);
+
+  if (periods.length === 0) {
+    if (seq === trafficUsageSeq && epoch === generation && useAccount.getState().account?.user.id === expectedUserId) {
+      useAccount.setState({ monthlyTrafficPackDebits: {} });
+    }
+    return;
+  }
+
+  const earliestPeriod = periods.reduce((min, p) => (p < min ? p : min));
+  try {
+    const entries = await command<TrafficUsageEntry[] | null>('traffic_usage', { earliestPeriod });
+    if (seq !== trafficUsageSeq || epoch !== generation) return;
+    if (useAccount.getState().account?.user.id !== expectedUserId) return;
+    if (entries == null) {
+      useAccount.setState({ monthlyTrafficPackDebits: null });
+      return;
+    }
+    useAccount.setState({
+      monthlyTrafficPackDebits: debitedBytesByMembership(entries, overagePeriods),
+    });
+  } catch (err) {
+    diagWarn('traffic', 'failed to fetch traffic usage ledger, falling back to account summary', err);
+    if (seq === trafficUsageSeq && epoch === generation && useAccount.getState().account?.user.id === expectedUserId) {
+      useAccount.setState({ monthlyTrafficPackDebits: null });
+    }
+  }
+}
+
 export async function refresh() {
   const ix = ++refreshSeq;
   refreshInFlight++;
@@ -315,7 +359,7 @@ export async function refresh() {
       isLoadingAccount: false,
       accountError: null,
     });
-    await refreshDevices(account.user.id);
+    await Promise.all([refreshDevices(account.user.id), refreshTrafficUsage(account)]);
   } catch (err) {
     if (ix === refreshSeq) {
       useAccount.setState((state) => ({
@@ -500,10 +544,13 @@ export function startDesktopListeners() {
       && (!current.account || value.user.id === current.account.user.id)
     ) {
       useAccount.setState({ account: value, isLoadingAccount: false, accountError: null });
-      if (refreshInFlight === 0 && !useApp.getState().desktop?.running) {
-        void refreshDevices(value.user.id).catch((err) => {
-          diagWarn('devices', 'background device refresh failed', err);
-        });
+      if (refreshInFlight === 0) {
+        void refreshTrafficUsage(value);
+        if (!useApp.getState().desktop?.running) {
+          void refreshDevices(value.user.id).catch((err) => {
+            diagWarn('devices', 'background device refresh failed', err);
+          });
+        }
       }
     }
   });

@@ -13,6 +13,7 @@
   --color-paper-2: white;
   --color-paper-3: #f2f3ef;
   --color-ink: #171916;
+  --color-ink-2: #4b5563;
   --color-muted: #575c52;
   --color-rule: #d5d9cf;
 }
@@ -23,6 +24,7 @@
     --color-paper-2: white;
     --color-paper-3: #f2f3ef;
     --color-ink: #171916;
+    --color-ink-2: #4b5563;
     --color-muted: #575c52;
     --color-rule: #d5d9cf;
   }

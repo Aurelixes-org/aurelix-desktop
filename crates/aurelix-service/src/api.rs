@@ -8,6 +8,10 @@ use uuid::Uuid;
 #[allow(async_fn_in_trait)]
 pub trait AurelixApi {
     async fn account_summary(&self) -> Result<Value, AppNotice>;
+    async fn traffic_usage_entries(
+        &self,
+        earliest_period: Option<&str>,
+    ) -> Result<Option<Vec<TrafficUsageEntry>>, AppNotice>;
     async fn devices(&self) -> Result<Value, AppNotice>;
     async fn bind_device(&self, id: Uuid, device: DeviceMetadata) -> Result<Value, AppNotice>;
     async fn unbind_device(&self, id: Uuid) -> Result<(), AppNotice>;
@@ -16,6 +20,12 @@ pub trait AurelixApi {
 impl AurelixApi for session::AuthSessionManager {
     async fn account_summary(&self) -> Result<Value, AppNotice> {
         self.account().await
+    }
+    async fn traffic_usage_entries(
+        &self,
+        earliest_period: Option<&str>,
+    ) -> Result<Option<Vec<TrafficUsageEntry>>, AppNotice> {
+        self.traffic_usage_entries(earliest_period).await
     }
     async fn devices(&self) -> Result<Value, AppNotice> {
         self.json(reqwest::Method::GET, "/v1/client/devices", None)
@@ -69,6 +79,12 @@ impl AurelixApi for LocalDevAurelixApi {
             }
         }
         Ok(summary)
+    }
+    async fn traffic_usage_entries(
+        &self,
+        _earliest_period: Option<&str>,
+    ) -> Result<Option<Vec<TrafficUsageEntry>>, AppNotice> {
+        Ok(Some(Vec::new()))
     }
     async fn devices(&self) -> Result<Value, AppNotice> {
         let bound = self

@@ -331,6 +331,7 @@ button.primary:hover:not(:disabled) {
 
 .badge.danger {
   background: var(--order-status-danger-background);
+  border-color: rgba(255, 133, 141, 0.3);
   color: var(--order-status-danger-foreground);
 }
 
@@ -551,6 +552,128 @@ progress.danger::-webkit-progress-value {
 
 progress.danger::-moz-progress-bar {
   background: var(--order-status-danger-foreground);
+}
+
+.quota-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quota-header {
+  align-items: baseline;
+  gap: 8px;
+}
+
+.quota-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-ink-2);
+}
+
+.quota-stats {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.quota-stat-primary {
+  color: var(--color-ink);
+}
+
+.quota-stat-muted {
+  color: var(--color-muted);
+}
+
+.quota-stat-warning {
+  color: var(--order-status-warning-foreground);
+}
+
+.quota-stat-danger {
+  color: var(--order-status-danger-foreground);
+}
+
+.quota-sep {
+  color: var(--color-rule-2);
+}
+
+.quota-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-paper-3);
+  overflow: hidden;
+}
+
+.quota-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  transition: width var(--dur-short) ease-out;
+}
+
+.quota-bar-fill.has-usage {
+  min-width: 6px;
+}
+
+.quota-bar-fill.warning {
+  background: var(--order-status-warning-foreground);
+}
+
+.quota-bar-fill.danger {
+  background: var(--order-status-danger-foreground);
+}
+
+.quota-footer {
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.quota-total {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.quota-total.compact-gap {
+  gap: 0;
+}
+
+.quota-breakdown-link {
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.quota-breakdown-link:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+}
+
+.pack-remaining {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.pack-remaining.available {
+  color: var(--color-accent);
+}
+
+:root[data-theme="light"] .pack-remaining.available {
+  color: #3f6212;
+}
+
+.pack-remaining.depleted,
+.pack-remaining-depleted {
+  color: var(--order-status-danger-foreground);
 }
 
 .warning {

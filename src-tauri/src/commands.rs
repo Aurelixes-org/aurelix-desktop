@@ -46,6 +46,16 @@ pub async fn devices(auth: State<'_, Auth>) -> Result<Value, AppNotice> {
 }
 
 #[tauri::command]
+pub async fn traffic_usage(
+    auth: State<'_, Auth>,
+    earliest_period: Option<String>,
+) -> Result<Option<Vec<aurelix_service::TrafficUsageEntry>>, AppNotice> {
+    auth.session
+        .traffic_usage_entries(earliest_period.as_deref())
+        .await
+}
+
+#[tauri::command]
 pub async fn connect(
     app: AppHandle,
     controller: State<'_, AppController>,

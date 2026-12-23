@@ -159,6 +159,17 @@ pub struct Tokens {
     token_type: TokenType,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficUsageEntry {
+    pub operation_id: String,
+    pub revision: u64,
+    pub membership_id: String,
+    pub period: String,
+    pub debited_bytes: String,
+    pub created_at: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 enum TokenType {
     Bearer,

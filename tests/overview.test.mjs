@@ -66,13 +66,23 @@ const device = (id, membershipId, hwid) => ({ id, membershipId, hwid, deviceName
 
 async function renderOverview(
   memberships,
-  { language = "en", devices = [], activePlanId = null, groups = [], account = undefined, accountError = null, isLoadingAccount = false } = {},
+  {
+    language = "en",
+    devices = [],
+    activePlanId = null,
+    groups = [],
+    account = undefined,
+    accountError = null,
+    isLoadingAccount = false,
+    monthlyTrafficPackDebits = null,
+  } = {},
 ) {
   connectError = undefined;
   calls = [];
   usePreferences.setState({ language });
   useAccount.setState({
-    account: account === undefined ? { user: { status: "active" }, memberships } : account,
+    account: account === undefined ? { user: { id: "u-1", email: "user@example.com", status: "active" }, memberships } : account,
+    monthlyTrafficPackDebits,
     devices,
     authenticated: true,
     isLoadingAccount,
@@ -114,8 +124,9 @@ for (const [language, serviceState, badge] of [
     assert.equal(document.querySelector(".empty"), null);
     const card = document.querySelector("article.plan");
     assert.equal(card.querySelector(".badge.danger").textContent, badge);
-    const progress = card.querySelector("progress.danger");
-    assert.equal(progress.value, progress.max);
+    const progress = card.querySelector(".quota-bar.danger");
+    assert.ok(progress, "Expected danger progress bar");
+    assert.equal(progress.getAttribute("aria-valuenow"), "100");
     assert.equal(card.querySelector("header button").textContent, t.trafficPackBuyAction);
 
     await act(async () => button(t.trafficPackBuyAction, card).click());
@@ -185,4 +196,113 @@ test("expired and terminal memberships stay hidden", async () => {
   button(`${t.planTabPlans} (0)`);
   assert.equal(document.querySelector("article.plan"), null);
   assert.equal(document.querySelector(".empty strong").textContent, t.planEmptyTitle);
+});
+
+test("plan card shows base quota bar, clickable traffic pack breakdown, zero-usage width 0, and warning when pack has balance", async () => {
+  const thirtyGB = "30000000000";
+  const account = {
+    user: { id: "u-1", email: "user@example.com", status: "active" },
+    memberships: [
+      plan("m-pack", {
+        planName: "Free Plan",
+        status: "applied",
+        serviceState: "active",
+        monthlyTrafficBytes: thirtyGB,
+        usedTrafficBytes: "40000000000",
+        usage: {
+          rawUplinkBytes: "10000000000",
+          rawDownlinkBytes: "30000000000",
+          rawTotalBytes: "40000000000",
+          billedUplinkBytes: "10000000000",
+          billedDownlinkBytes: "30000000000",
+          billedTotalBytes: "40000000000",
+          collectedAt: "2026-12-20T00:00:00Z",
+          complete: true,
+          stale: false,
+          period: "2026-12",
+        },
+      }),
+      plan("m-zero", {
+        planName: "Fresh Plan",
+        status: "applied",
+        serviceState: "active",
+        monthlyTrafficBytes: thirtyGB,
+        usedTrafficBytes: "0",
+      }),
+    ],
+    traffic: {
+      balanceBytes: "20000000000",
+      revision: 3,
+      hasMore: false,
+      entries: [
+        {
+          operationId: "op-pack-1",
+          userId: "u-1",
+          revision: 1,
+          kind: "purchase",
+          deltaBytes: thirtyGB,
+          balanceAfterBytes: thirtyGB,
+          orderId: null,
+          membershipId: null,
+          period: null,
+          settledOverflowBytes: null,
+          waivedBytes: "0",
+          createdAt: "2026-12-01T00:00:00Z",
+          remainingBytes: "20000000000",
+        },
+        {
+          operationId: "op-pack-depleted",
+          userId: "u-1",
+          revision: 2,
+          kind: "purchase",
+          deltaBytes: thirtyGB,
+          balanceAfterBytes: thirtyGB,
+          orderId: null,
+          membershipId: null,
+          period: null,
+          settledOverflowBytes: null,
+          waivedBytes: "0",
+          createdAt: "2026-11-01T00:00:00Z",
+          remainingBytes: "0",
+        },
+      ],
+    },
+  };
+
+  const t = await renderOverview(account.memberships, {
+    language: "zh-Hans",
+    account,
+    monthlyTrafficPackDebits: { "m-pack": 10_000_000_000n },
+  });
+
+  const cards = [...document.querySelectorAll("article.plan")];
+  assert.equal(cards.length, 2);
+
+  // Base full + remaining traffic pack reserve => warning bar (amber), not danger.
+  assert.ok(cards[0].querySelector(".quota-bar.warning"));
+  assert.equal(cards[0].querySelector(".quota-bar.danger"), null);
+  assert.equal(cards[0].querySelector(".quota-title").textContent, t.planBaseTrafficLabel);
+  assert.match(cards[0].querySelector(".quota-stats").textContent, /30.*30.*已用尽/);
+
+  // Breakdown link is visible and clicking switches to Traffic Packs tab.
+  const breakdownBtn = cards[0].querySelector(".quota-breakdown-link");
+  assert.ok(breakdownBtn, "Expected clickable breakdown button");
+  assert.match(breakdownBtn.textContent, /套餐.*30.*流量包.*10/);
+
+  // Zero-usage card renders fill width 0% without has-usage class.
+  const zeroFill = cards[1].querySelector(".quota-bar-fill");
+  assert.equal(zeroFill.style.width, "0%");
+  assert.equal(zeroFill.classList.contains("has-usage"), false);
+  assert.equal(cards[1].querySelector(".quota-breakdown-link"), null);
+
+  // Clicking breakdown opens Traffic Packs tab with unified danger styling for depleted pack.
+  await act(async () => breakdownBtn.click());
+  const packCards = [...document.querySelectorAll("article.plan")];
+  assert.equal(packCards.length, 2);
+  const depletedCard = packCards[1];
+  assert.ok(depletedCard.querySelector(".badge.danger"), "Depleted pack badge must use danger");
+  assert.equal(depletedCard.querySelector(".badge.danger").textContent, t.trafficPackDepletedBadge);
+  assert.ok(depletedCard.querySelector(".quota-bar.danger"), "Depleted pack progress bar must use danger");
+  assert.ok(depletedCard.querySelector(".pack-remaining.depleted"), "Depleted pack header remaining text must use danger");
+  assert.ok(depletedCard.querySelector(".pack-remaining-depleted"), "Depleted pack footer remaining text must use danger");
 });

@@ -113,6 +113,124 @@ impl AuthSessionManager {
         self.json(reqwest::Method::GET, "/v1/client/account", None)
             .await
     }
+    pub async fn traffic_usage_entries(
+        &self,
+        earliest_period: Option<&str>,
+    ) -> Result<Option<Vec<TrafficUsageEntry>>, AppNotice> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct TrafficAccountEntryDto {
+            operation_id: String,
+            revision: Option<u64>,
+            kind: String,
+            delta_bytes: String,
+            membership_id: Option<String>,
+            period: Option<String>,
+            created_at: String,
+        }
+        impl TrafficAccountEntryDto {
+            fn into_usage_entry(self) -> Option<TrafficUsageEntry> {
+                if self.kind != "usage" {
+                    return None;
+                }
+                let membership_id = self.membership_id.filter(|s| !s.is_empty())?;
+                let period = self.period.filter(|s| !s.is_empty())?;
+                let raw_delta = self.delta_bytes.parse::<i128>().ok()?;
+                let debited = raw_delta.unsigned_abs();
+                if debited == 0 {
+                    return None;
+                }
+                Some(TrafficUsageEntry {
+                    operation_id: self.operation_id,
+                    revision: self.revision.unwrap_or(0),
+                    membership_id,
+                    period,
+                    debited_bytes: debited.to_string(),
+                    created_at: self.created_at,
+                })
+            }
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct TrafficAccountPageDto {
+            revision: Option<u64>,
+            #[serde(default)]
+            entries: Vec<TrafficAccountEntryDto>,
+            has_more: Option<bool>,
+        }
+
+        const MAX_PAGES: usize = 10;
+        let mut collected = Vec::new();
+        let mut before_revision: Option<u64> = None;
+        let mut snapshot_revision: Option<u64> = None;
+
+        for _ in 0..MAX_PAGES {
+            let mut path = String::from("/v1/client/traffic?kind=usage");
+            if let Some(before) = before_revision {
+                path.push_str(&format!("&before={before}"));
+            }
+            if let Some(rev) = snapshot_revision {
+                path.push_str(&format!("&revision={rev}"));
+            }
+
+            let res = match self
+                .authorized(reqwest::Method::GET, &path, None, None)
+                .await
+            {
+                Ok(res) => res,
+                Err(AppNotice::ServerError {
+                    status_code: 404, ..
+                }) => {
+                    diag_info!("api", "GET {path} -> 404 (traffic usage ledger unavailable)");
+                    return Ok(None);
+                }
+                Err(err) => return Err(err),
+            };
+
+            let dto: TrafficAccountPageDto = res.json().await.map_err(|e| {
+                diag_error!("api", "GET {path} JSON decode failed: {e}");
+                AppNotice::NetworkError {
+                    detail: String::new(),
+                }
+            })?;
+
+            if snapshot_revision.is_none() {
+                snapshot_revision = dto.revision;
+            }
+
+            let has_more = dto.has_more == Some(true);
+            let is_empty = dto.entries.is_empty();
+            let oldest_period = dto
+                .entries
+                .iter()
+                .filter_map(|e| e.period.as_deref())
+                .filter(|p| !p.is_empty())
+                .min()
+                .map(str::to_owned);
+            let min_revision = dto.entries.iter().filter_map(|e| e.revision).min();
+
+            collected.extend(
+                dto.entries
+                    .into_iter()
+                    .filter_map(TrafficAccountEntryDto::into_usage_entry),
+            );
+
+            if !has_more || is_empty {
+                break;
+            }
+            if let (Some(earliest), Some(oldest)) = (earliest_period, oldest_period.as_deref()) {
+                if oldest < earliest {
+                    break;
+                }
+            }
+            match min_revision {
+                Some(rev) if rev > 1 => before_revision = Some(rev),
+                _ => break,
+            }
+        }
+
+        Ok(Some(collected))
+    }
     pub async fn json(
         &self,
         method: reqwest::Method,
@@ -349,5 +467,114 @@ mod tests {
         assert!(session.has_session().await);
         AuthSessionManager::clear(session.entry().await.unwrap()).unwrap();
         assert!(!session.has_session().await);
+    }
+
+    #[tokio::test]
+    async fn traffic_usage_entries_paginates_with_snapshot_and_stops_at_earliest_period() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = manager(&listener).await;
+        let server = tokio::spawn(async move {
+            let (headers1, _) = reply(
+                &listener,
+                "200 OK",
+                json!({
+                    "balanceBytes": "0",
+                    "revision": 12,
+                    "hasMore": true,
+                    "entries": [
+                        {
+                            "operationId": "op-12",
+                            "revision": 12,
+                            "kind": "usage",
+                            "deltaBytes": "-20000000000",
+                            "remainingBytes": null,
+                            "membershipId": "m-1",
+                            "period": "2026-12",
+                            "createdAt": "2026-12-20T10:00:00.000Z"
+                        },
+                        {
+                            "operationId": "op-10",
+                            "revision": 10,
+                            "kind": "usage",
+                            "deltaBytes": "-10000000000",
+                            "remainingBytes": null,
+                            "membershipId": "m-1",
+                            "period": "2026-12",
+                            "createdAt": "2026-12-15T10:00:00.000Z"
+                        }
+                    ]
+                }),
+            )
+            .await;
+            assert!(headers1.starts_with("GET /v1/client/traffic?kind=usage "));
+
+            let (headers2, _) = reply(
+                &listener,
+                "200 OK",
+                json!({
+                    "balanceBytes": "0",
+                    "revision": 12,
+                    "hasMore": true,
+                    "entries": [
+                        {
+                            "operationId": "op-9",
+                            "revision": 9,
+                            "kind": "usage",
+                            "deltaBytes": "-5000000000",
+                            "remainingBytes": null,
+                            "membershipId": "m-2",
+                            "period": "2026-12",
+                            "createdAt": "2026-12-10T10:00:00.000Z"
+                        },
+                        {
+                            "operationId": "op-5",
+                            "revision": 5,
+                            "kind": "usage",
+                            "deltaBytes": "-15000000000",
+                            "remainingBytes": null,
+                            "membershipId": "m-1",
+                            "period": "2026-11",
+                            "createdAt": "2026-11-28T10:00:00.000Z"
+                        }
+                    ]
+                }),
+            )
+            .await;
+            assert!(
+                headers2.starts_with("GET /v1/client/traffic?kind=usage&before=10&revision=12 ")
+            );
+        });
+
+        let entries = session
+            .traffic_usage_entries(Some("2026-12"))
+            .await
+            .unwrap()
+            .expect("expected Some(entries)");
+        server.await.unwrap();
+
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].operation_id, "op-12");
+        assert_eq!(entries[0].debited_bytes, "20000000000");
+        assert_eq!(entries[1].debited_bytes, "10000000000");
+        assert_eq!(entries[2].membership_id, "m-2");
+        assert_eq!(entries[2].debited_bytes, "5000000000");
+        assert_eq!(entries[3].period, "2026-11");
+        assert_eq!(entries[3].debited_bytes, "15000000000");
+    }
+
+    #[tokio::test]
+    async fn traffic_usage_entries_returns_none_on_404() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = manager(&listener).await;
+        let server = tokio::spawn(async move {
+            reply(&listener, "404 Not Found", json!({"code": "NOT_FOUND"})).await;
+        });
+
+        let entries = session
+            .traffic_usage_entries(Some("2027-01"))
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert!(entries.is_none());
     }
 }
