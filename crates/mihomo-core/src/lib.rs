@@ -221,6 +221,6 @@ mod quic_probe;
 #[cfg(windows)]
 pub mod windows_identity;
 #[cfg(any(windows, test))]
-mod windows_interface;
+pub mod windows_interface;
 #[cfg(any(target_os = "linux", windows))]
 pub mod process_exit;
