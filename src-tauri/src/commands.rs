@@ -47,7 +47,10 @@ pub async fn devices(
     controller: State<'_, AppController>,
 ) -> Result<Value, AppNotice> {
     match auth.session.devices().await {
-        Ok(value) => Ok(value),
+        Ok(value) => {
+            controller.record_bound_devices(&value).await;
+            Ok(value)
+        }
         Err(err) => Err(controller.handle_auth_error(&app, err).await),
     }
 }

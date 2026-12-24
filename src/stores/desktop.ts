@@ -519,15 +519,6 @@ export function startDesktopListeners() {
     const planOrRunChanged = prior && (desktop.activePlanId !== prior.activePlanId || desktop.running !== prior.running);
     if (planOrRunChanged && useAccount.getState().authenticated) {
       void loadProxies().catch(report);
-      if (!prior.running && desktop.running) {
-        void refresh().catch((err) => {
-          if (isAuthFailure(err)) {
-            report(err);
-          } else {
-            diagWarn('account', 'post-connect refresh failed', err);
-          }
-        });
-      }
     }
   }
 

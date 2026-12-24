@@ -16,6 +16,7 @@ use helper_client::{PrivilegedHelperClient as Helper,Request};
 use mihomo_core::{client::MihomoClient,process::{self,MihomoProcessManager},MihomoYAMLProxyParser};
 use serde_json::Value;
 use std::{
+    collections::HashSet,
     fs, io,
     path::PathBuf,
     sync::{
@@ -49,6 +50,8 @@ pub struct Runtime {
     connections:Option<JoinHandle<()>>,
     pub authenticated:bool,
     account_id:Option<String>,
+    cached_account: Option<Account>,
+    bound_memberships: HashSet<Uuid>,
     last_focus:Option<Instant>,
     pub proxy_groups: Vec<SelectableGroup>,
     selection_revision: u64,
@@ -101,6 +104,8 @@ impl AppController {
             connections: None,
             authenticated: false,
             account_id: None,
+            cached_account: None,
+            bound_memberships: HashSet::new(),
             last_focus: None,
             proxy_groups: Vec::new(),
             selection_revision: 0,
@@ -138,6 +143,12 @@ impl AppController {
             let _ = task.await;
         }
         error
+    }
+    pub async fn record_bound_devices(&self, raw: &Value) {
+        if let Ok(list) = serde_json::from_value::<DeviceList>(raw.clone()) {
+            let mut runtime = self.runtime.lock().await;
+            runtime.record_bound_devices(&list.devices);
+        }
     }
 }
 impl Runtime {
@@ -246,8 +257,27 @@ impl Runtime {
 
     pub fn clear_account_state(&mut self) {
         self.account_id = None;
+        self.cached_account = None;
+        self.bound_memberships.clear();
         self.state.active_plan_name = None;
         self.proxy_groups.clear();
+    }
+
+    pub fn record_bound_devices(&mut self, devices: &[Device]) {
+        self.bound_memberships = devices
+            .iter()
+            .filter(|d| d.is_current)
+            .filter_map(|d| d.membership_id)
+            .collect();
+    }
+
+    fn optimistic_eligible(&self, id: Option<Uuid>) -> Option<(Uuid, String)> {
+        let account = self.cached_account.as_ref()?;
+        let plan = account.eligible(id, Utc::now(), false).ok()?;
+        if !self.bound_memberships.contains(&plan.membership_id) {
+            return None;
+        }
+        Some((plan.membership_id, plan.plan_name.clone()))
     }
 
     pub async fn handle_error(&mut self,app:&AppHandle,error:AppNotice)->AppNotice{
@@ -268,6 +298,7 @@ impl Runtime {
         let summary:Account=decode(data)?;
         let plan=summary.eligible(id,Utc::now(),false)?;
         let id=plan.membership_id;
+        let plan_name=plan.plan_name.clone();
         let device=DeviceMetadata::local()?;
         let bound=auth.session.bind_device(id,device.clone()).await?;
         let row:Device=decode(bound["device"].clone())?;
@@ -276,30 +307,105 @@ impl Runtime {
             return Err(AppNotice::PlanInactive)
         }
         self.authenticated=true;
-        Ok((id,plan.plan_name.clone()))
+        self.cached_account=Some(summary);
+        self.bound_memberships.insert(id);
+        Ok((id,plan_name))
     }
     pub async fn connect(&mut self,app:&AppHandle,id:Option<Uuid>,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
         diag_info!("connect","connect requested plan={id:?} tun={tun:?} system_proxy={system:?}");
         self.state.busy=true;self.publish(app);
+        let started = Instant::now();
         let result=self.connect_inner(app,id,tun,system).await;
         self.state.busy=false;
         self.publish(app);
         if let Err(e)=result{return Err(self.handle_error(app,e).await)}
-        diag_info!("connect","connected successfully plan={id:?}");
+        let (plan_id, optimistic) = result.unwrap();
+        diag_info!("connect-timing","connected successfully plan={plan_id} optimistic={optimistic} total_ms={}", started.elapsed().as_millis());
+        self.spawn_post_connect_verify(app, plan_id, optimistic);
         Ok(())
     }
-    async fn connect_inner(&mut self,app:&AppHandle,id:Option<Uuid>,tun:Option<bool>,system:Option<bool>)->Result<(),AppNotice>{
-        let (id,name)=self.eligible(app,id).await?;
-        if self.state.prefs.mode != ProxyMode::Direct && !self.has_valid_profile(id) {
+    fn spawn_post_connect_verify(&self, app: &AppHandle, plan_id: Uuid, verify_binding: bool) {
+        let handle = app.clone();
+        let expected_account = self.account_id.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(controller) = handle.try_state::<AppController>() else {
+                return;
+            };
+            if controller.exiting.load(Ordering::Acquire) {
+                return;
+            }
+            if verify_binding {
+                let auth = handle.state::<Auth>();
+                if let Ok(device) = DeviceMetadata::local() {
+                    if let Err(err) = auth.session.bind_device(plan_id, device).await {
+                        diag_warn!("connect","background device bind verification failed for plan {plan_id}: {err:?}");
+                        let mut runtime = controller.runtime.lock().await;
+                        if runtime.state.running && runtime.state.prefs.active_plan_id == Some(plan_id) {
+                            match err {
+                                AppNotice::TokenReuseDetected | AppNotice::SessionExpired => {
+                                    let _ = runtime.handle_error(&handle, err).await;
+                                    return;
+                                }
+                                AppNotice::DeviceLimitExceeded { .. }
+                                | AppNotice::PlanInactive
+                                | AppNotice::AccountDisabled => {
+                                    runtime.bound_memberships.remove(&plan_id);
+                                    let _ = runtime.stop(&handle).await;
+                                    let _ = handle.emit("notice", err);
+                                    return;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            if controller.exiting.load(Ordering::Acquire) {
+                return;
+            }
+            {
+                let mut runtime = controller.runtime.lock().await;
+                if !runtime.state.running || runtime.account_id != expected_account {
+                    return;
+                }
+                if let Err(err) = runtime.review(&handle).await {
+                    diag_warn!("connect","post-connect account review failed: {err:?}");
+                    return;
+                }
+            }
+            if controller.exiting.load(Ordering::Acquire) {
+                return;
+            }
+            let mut runtime = controller.runtime.lock().await;
+            if !runtime.state.running
+                || runtime.account_id != expected_account
+                || runtime.state.prefs.active_plan_id != Some(plan_id)
+            {
+                return;
+            }
+            if let Err(err) = runtime.sync(&handle, plan_id).await {
+                diag_warn!("connect","post-connect background ETag sync failed for plan {plan_id}: {err:?}");
+            }
+        });
+    }
+    async fn connect_inner(&mut self,app:&AppHandle,id:Option<Uuid>,tun:Option<bool>,system:Option<bool>)->Result<(Uuid, bool),AppNotice>{
+        let t0 = Instant::now();
+        let (id, name, optimistic) = if let Some((cached_id, cached_name)) = self.optimistic_eligible(id) {
+            diag_info!("connect","using optimistic eligibility cache for plan {cached_id}");
+            (cached_id, cached_name, true)
+        } else {
+            let (verified_id, verified_name) = self.eligible(app, id).await?;
+            (verified_id, verified_name, false)
+        };
+        let eligible_ms = t0.elapsed().as_millis();
+        let has_profile = self.has_valid_profile(id);
+        if self.state.prefs.mode != ProxyMode::Direct && !has_profile {
             diag_warn!("connect","blocking connect for plan {id}: local node profile is not synced");
             return Err(AppNotice::NodesNotSynced);
         }
-        let auth=app.state::<Auth>();
-        if let Err(err) = ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await {
-            if !self.has_valid_profile(id) {
-                return Err(err);
-            }
-            diag_warn!("connect","pre-connect ETag sync failed for plan {id}, continuing with cached profile: {err:?}");
+        if !has_profile {
+            let auth=app.state::<Auth>();
+            ProfileManager::sync(&auth.session,id,&self.profile_path(id)).await?;
         }
         let profile=self.profile(id)?;
         let mut next=self.state.prefs.clone();
@@ -307,21 +413,29 @@ impl Runtime {
         if let Some(proxy)=system{next.preferred_system_proxy=proxy;}
         if !next.preferred_system_proxy && !next.preferred_tun{next.preferred_system_proxy=true;}
         next.active_plan_id=Some(id);
-        let helper=Helper::call(Request::Status).await;
-        self.state.helper_installed=helper.is_ok();
-        let guarded=helper.as_ref().is_ok_and(|status|status["crashRecovery"].as_bool()==Some(true));
-        let effective_tun=if next.preferred_tun && !guarded{
-            if tun==Some(true){return Err(if self.state.helper_installed{AppNotice::TunHelperUpgradeRequired}else{AppNotice::TunHelperRequired})}
-            diag_warn!("connect","helper unavailable; downgrading connection to system proxy only");
-            false
-        }else{next.preferred_tun};
+        let t_helper = Instant::now();
+        let (effective_tun, helper_verified) = if next.preferred_tun {
+            let helper=Helper::call(Request::Status).await;
+            self.state.helper_installed=helper.is_ok();
+            let guarded=helper.as_ref().is_ok_and(|status|status["crashRecovery"].as_bool()==Some(true));
+            if !guarded{
+                if tun==Some(true){return Err(if self.state.helper_installed{AppNotice::TunHelperUpgradeRequired}else{AppNotice::TunHelperRequired})}
+                diag_warn!("connect","helper unavailable; downgrading connection to system proxy only");
+                (false, false)
+            }else{
+                (true, true)
+            }
+        } else {
+            (false, false)
+        };
+        let helper_status_ms = t_helper.elapsed().as_millis();
         let mut effective_prefs=next.clone();
         effective_prefs.preferred_tun=effective_tun;
         if !effective_prefs.preferred_tun && !effective_prefs.preferred_system_proxy{
             effective_prefs.preferred_system_proxy=true;
         }
         if self.state.running{self.stop(app).await?}
-        let start=self.start(app,&effective_prefs,&profile.yaml).await;
+        let start=self.start(app,&effective_prefs,&profile.yaml,helper_verified).await;
         if let Err(e)=start{
             if let Err(cleanup)=self.stop(app).await{let _=app.emit("notice",cleanup);}
             return Err(e)
@@ -329,7 +443,8 @@ impl Runtime {
         if let Err(e)=next.save(&self.dir){self.stop(app).await?;return Err(e)}
         self.state.prefs=next;
         self.state.active_plan_name=Some(name);
-        Ok(())
+        diag_info!("connect-timing","connect_inner plan={id} optimistic={optimistic} eligible_ms={eligible_ms} helper_status_ms={helper_status_ms}");
+        Ok((id, optimistic))
     }
 
     pub fn primary_proxy_group(&self) -> Option<&SelectableGroup> {
@@ -362,9 +477,12 @@ impl Runtime {
                 selection
             }).collect();
         if let Some(kernel) = self.kernel.as_ref().filter(|_| restore_selections) {
+            let mut selections: Vec<(String, String)> = Vec::new();
             for group in &mut groups {
                 if let Some(node) = prefs.selected.get(&group.name).filter(|node| group.members.contains(node)) {
-                    kernel.select(&group.name, node).await?;
+                    if group.now.as_deref() != Some(node.as_str()) {
+                        selections.push((group.name.clone(), node.clone()));
+                    }
                     group.now = Some(node.clone());
                     if group.name == "GLOBAL" {
                         if let Some(global) = live.as_mut().and_then(|proxies| proxies["proxies"].get_mut("GLOBAL")) {
@@ -374,7 +492,18 @@ impl Runtime {
                 }
             }
             if let Some(proxies) = &live {
-                kernel.ensure_global_proxy(proxies, &parsed.groups).await?;
+                if let Some(target) = mihomo_core::global_proxy_target(&proxies["proxies"]["GLOBAL"], &parsed.groups) {
+                    aurelix_shared::diag_info!("proxy-mode", "set default GLOBAL selector to {target:?}");
+                    selections.push(("GLOBAL".to_owned(), target.to_owned()));
+                }
+            }
+            if !selections.is_empty() {
+                futures_util::future::try_join_all(
+                    selections
+                        .iter()
+                        .map(|(group, node)| kernel.select(group, node)),
+                )
+                .await?;
             }
         }
         self.proxy_groups = groups;
@@ -391,12 +520,17 @@ impl Runtime {
             }
         }
     }
-    async fn start(&mut self,app:&AppHandle,prefs:&Preferences,profile:&str)->Result<(),AppNotice>{
+    async fn start(&mut self,app:&AppHandle,prefs:&Preferences,profile:&str,helper_verified:bool)->Result<(),AppNotice>{
+        let t_watchdog = Instant::now();
         if prefs.preferred_system_proxy || prefs.preferred_tun { self.arm_watchdog()?; }
+        let watchdog_ms = t_watchdog.elapsed().as_millis();
+        let t_kernel = Instant::now();
         let use_helper=prefs.preferred_tun;
         if use_helper{
-            let status=Helper::call(Request::Status).await?;
-            if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
+            if !helper_verified {
+                let status=Helper::call(Request::Status).await?;
+                if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
+            }
             diag_info!("kernel","starting helper kernel (tun={}) port={}",prefs.preferred_tun,prefs.port);
             self.owns_helper.store(true, Ordering::Release);
             if let Err(err) = Helper::call(Request::StartCore(kernel::options(profile,prefs,prefs.preferred_tun))).await {
@@ -422,15 +556,41 @@ impl Runtime {
             self.state.tun=false;
             MihomoClient{endpoint}.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string())).await?;
         }
-        self.refresh_proxy_groups(profile,prefs,true).await?;
-        if prefs.preferred_system_proxy{
+        let kernel_ready_ms = t_kernel.elapsed().as_millis();
+        let t_post = Instant::now();
+        if prefs.preferred_system_proxy {
             self.owns_proxy.store(true, Ordering::Release);
-            if let Err(err) = platform::enable_proxy(&self.dir,prefs.port) {
+            let proxy_dir = self.dir.clone();
+            let port = prefs.port;
+            let proxy_task = tokio::task::spawn_blocking(move || platform::enable_proxy(&proxy_dir, port));
+            let (groups_res, proxy_join) = tokio::join!(
+                self.refresh_proxy_groups(profile, prefs, true),
+                proxy_task
+            );
+            let proxy_res = match proxy_join {
+                Ok(res) => res,
+                Err(err) => {
+                    diag_error!("proxy", "enable_proxy task join failed: {err}");
+                    Err(AppNotice::SystemProxyFailed { detail: String::new() })
+                }
+            };
+            if proxy_res.is_ok() {
+                self.state.system_proxy = true;
+            } else {
                 self.owns_proxy.store(false, Ordering::Release);
-                return Err(err);
             }
-            self.state.system_proxy=true;
+            groups_res?;
+            proxy_res?;
+        } else {
+            self.refresh_proxy_groups(profile, prefs, true).await?;
         }
+        let post_start_ms = t_post.elapsed().as_millis();
+        diag_info!(
+            "connect-timing",
+            "start completed tun={} system_proxy={} watchdog_ms={watchdog_ms} kernel_ready_ms={kernel_ready_ms} post_start_ms={post_start_ms}",
+            prefs.preferred_tun,
+            prefs.preferred_system_proxy
+        );
         self.state.running=true;
         self.listen(app);
         Ok(())
@@ -466,7 +626,7 @@ impl Runtime {
                 self.state.helper_installed=helper_available;
                 if next.preferred_tun && !helper_available{return Err(AppNotice::TunHelperRequired)}
                 self.stop(app).await?;
-                if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
+                if let Err(e)=self.start(app,&next,&source,false).await{let _=self.stop(app).await;return Err(e)}
                 loaded_mode = true;
             }else if changes.tun.is_some() && next.preferred_tun!=self.state.tun{
                 if let Some(k @ Kernel::Helper)=self.kernel.clone(){
@@ -488,13 +648,15 @@ impl Runtime {
                     }
                 }else{
                     let source=self.profile(id)?.yaml;
+                    let mut helper_verified = false;
                     if next.preferred_tun {
                         let status=Helper::call(Request::Status).await.map_err(|_|AppNotice::TunHelperRequired)?;
                         if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
                         self.state.helper_installed=true;
+                        helper_verified = true;
                     }
                     self.stop(app).await?;
-                    if let Err(e)=self.start(app,&next,&source).await{let _=self.stop(app).await;return Err(e)}
+                    if let Err(e)=self.start(app,&next,&source,helper_verified).await{let _=self.stop(app).await;return Err(e)}
                     loaded_mode = true;
                 }
             }else{
@@ -580,8 +742,11 @@ impl Runtime {
         let switched_account=self.account_id.is_some() && account_id!=self.account_id;
         if switched_account{
             self.stop(app).await?;self.forget_profiles()?;
+            self.cached_account = None;
+            self.bound_memberships.clear();
         }
         self.account_id=account_id;
+        self.cached_account=Some(account.clone());
         self.authenticated=true;
         let now=Utc::now();
         let active_id=self.state.prefs.active_plan_id;
@@ -591,6 +756,7 @@ impl Runtime {
                 Ok(plan)=>{
                     let raw=match auth.session.devices().await{Ok(v)=>v,Err(e)=>return Err(self.handle_error(app,e).await)};
                     let devices:DeviceList=decode(raw.clone())?;
+                    self.record_bound_devices(&devices.devices);
                     raw_devices=Some(raw);
                     plan.check_device(&devices.devices)
                 }
@@ -707,6 +873,7 @@ impl Runtime {
         if let Err(err) = auth.session.unbind_device(id).await {
             return Err(self.handle_error(app, err).await);
         }
+        self.bound_memberships.clear();
         self.review(app).await?;
         Ok(())
     }
@@ -854,5 +1021,53 @@ mod tests {
                 assert_eq!(runtime.state.tun, tun);
             }
         });
+    }
+
+    #[test]
+    fn optimistic_eligibility_requires_cached_active_plan_and_bound_membership() {
+        use aurelix_service::policy::{Plan, ServiceState, Status, User, UserStatus};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut runtime) = AppController::open(dir.path().to_path_buf()).unwrap();
+        let plan_id = Uuid::from_u128(42);
+        let account = Account {
+            user: User {
+                status: UserStatus::Active,
+            },
+            memberships: vec![Plan {
+                membership_id: plan_id,
+                plan_name: "Pro".into(),
+                expires_at: Some(Utc::now() + chrono::Duration::hours(2)),
+                status: Status::Applied,
+                service_state: Some(ServiceState::Active),
+                monthly_traffic_bytes: Some("1000".into()),
+                used_traffic_bytes: Some("100".into()),
+                bound_device_count: Some(1),
+            }],
+            traffic: None,
+        };
+
+        // Without cache or bound membership -> must fall back to sync check
+        assert!(runtime.optimistic_eligible(Some(plan_id)).is_none());
+
+        runtime.cached_account = Some(account);
+        // Cached account but device not yet bound -> must fall back to sync check
+        assert!(runtime.optimistic_eligible(Some(plan_id)).is_none());
+
+        // Recording current device binding enables optimistic connect
+        runtime.record_bound_devices(&[Device {
+            id: Uuid::from_u128(99),
+            membership_id: Some(plan_id),
+            hwid: "hwid".into(),
+            is_current: true,
+        }]);
+        assert_eq!(
+            runtime.optimistic_eligible(Some(plan_id)),
+            Some((plan_id, "Pro".to_owned()))
+        );
+
+        // Clearing account state (logout / session expired) invalidates optimistic cache
+        runtime.clear_account_state();
+        assert!(runtime.optimistic_eligible(Some(plan_id)).is_none());
     }
 }

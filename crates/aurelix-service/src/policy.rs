@@ -38,7 +38,7 @@ pub enum ServiceState {
     #[serde(other)]
     Unknown,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct User {
     pub status: UserStatus,
 }
@@ -54,12 +54,12 @@ pub struct Plan {
     pub used_traffic_bytes: Option<String>,
     pub bound_device_count: Option<u64>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Traffic {
     pub balance_bytes: String,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Account {
     pub user: User,
     pub memberships: Vec<Plan>,

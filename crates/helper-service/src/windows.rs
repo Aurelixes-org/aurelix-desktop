@@ -14,7 +14,6 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
-    process::Command,
     ptr::null_mut,
     sync::Arc,
     time::Duration,
@@ -75,25 +74,8 @@ pub fn controller() -> io::Result<PathBuf> {
 }
 
 fn primary_adapter_guid() -> io::Result<Uuid> {
-    let script = "$ErrorActionPreference='Stop'; \
-        $r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1; \
-        $nic = Get-NetAdapter -InterfaceIndex $r.InterfaceIndex; \
-        $nic.InterfaceGuid";
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NonInteractive", "-NoProfile", "-Command", script]);
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        return Err(io::Error::other(format!(
-            "primary adapter lookup failed: {}",
-            out.status
-        )));
-    }
-    let text = String::from_utf8(out.stdout).map_err(io::Error::other)?;
-    Uuid::parse_str(text.trim()).map_err(io::Error::other)
+    let selected = mihomo_core::windows_interface::discover_physical_interface()?;
+    Ok(Uuid::from_bytes(selected.guid))
 }
 
 pub fn takeover_dns(home: &Path) -> io::Result<()> {

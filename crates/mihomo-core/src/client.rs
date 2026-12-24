@@ -162,7 +162,7 @@ impl MihomoClient {
                 );
                 return Err(AppNotice::KernelNotReady);
             }
-            sleep(Duration::from_millis(120)).await;
+            sleep(Duration::from_millis(20)).await;
         }
     }
     pub async fn subscribe(&self, feed: Feed) -> Result<WebSocketStream<Stream>, AppNotice> {
@@ -219,5 +219,32 @@ mod tests {
         });
         MihomoClient { endpoint }.wait_ready().await.unwrap();
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn wait_ready_polls_promptly_after_socket_appears() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = dir.path().join("delayed-control");
+        let bind_path = endpoint.clone();
+        let server = tokio::spawn(async move {
+            sleep(Duration::from_millis(35)).await;
+            let listener = UnixListener::bind(&bind_path).unwrap();
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 1024];
+            let count = stream.read(&mut buf).await.unwrap();
+            assert!(buf[..count].starts_with(b"GET /version HTTP/1.1"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .await
+                .unwrap();
+        });
+        let started = Instant::now();
+        MihomoClient { endpoint }.wait_ready().await.unwrap();
+        let elapsed = started.elapsed();
+        server.await.unwrap();
+        assert!(
+            elapsed < Duration::from_millis(160),
+            "expected fast 20ms readiness polling, took {elapsed:?}"
+        );
     }
 }

@@ -4,6 +4,17 @@ pub trait Settings {
     type Value: Serialize + DeserializeOwned + Eq + Clone;
     fn read(&self, key: &str) -> io::Result<Self::Value>;
     fn write(&self, key: &str, value: &Self::Value) -> io::Result<()>;
+    fn read_batch(&self, keys: &[&str]) -> BTreeMap<String, io::Result<Self::Value>> {
+        keys.iter()
+            .map(|&key| (key.to_owned(), self.read(key)))
+            .collect()
+    }
+    fn write_batch(&self, updates: &[(&str, &Self::Value)]) -> io::Result<()> {
+        for &(key, value) in updates {
+            self.write(key, value)?;
+        }
+        Ok(())
+    }
     fn notify(&self) -> io::Result<()>;
     /// Changing a proxy endpoint transfers ownership of the session back to its user.
     fn endpoint_group<'a>(&self, _key: &'a str) -> Option<&'a str> {
@@ -51,33 +62,54 @@ fn restore_entries<S: Settings>(settings: &S, entries: &[Entry<S::Value>]) -> io
     let mut unreadable = std::collections::BTreeSet::new();
     let mut error = None;
     let mut current_values = BTreeMap::new();
+    let keys: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+    let mut read_results = settings.read_batch(&keys);
     for entry in entries {
-        match settings.read(&entry.key) {
+        match read_results
+            .remove(&entry.key)
+            .unwrap_or_else(|| settings.read(&entry.key))
+        {
             Ok(current) => {
                 if let Some(group) = settings.endpoint_group(&entry.key) {
-                    if current != entry.after && current != entry.before { transferred.insert(group); }
+                    if current != entry.after && current != entry.before {
+                        transferred.insert(group);
+                    }
                 }
                 current_values.insert(&entry.key, current);
             }
             Err(cause) => {
-                if let Some(group) = settings.endpoint_group(&entry.key) { unreadable.insert(group); }
+                if let Some(group) = settings.endpoint_group(&entry.key) {
+                    unreadable.insert(group);
+                }
                 error.get_or_insert(cause);
             }
         }
     }
-    for entry in entries.iter().rev() {
-        if settings.endpoint_group(&entry.key).map_or(!transferred.is_empty(), |group| {
-            transferred.contains(group) || unreadable.contains(group)
-        }) {
-            continue;
-        }
-        if current_values.get(&entry.key) == Some(&entry.after) && entry.before != entry.after {
-            if let Err(cause) = settings.write(&entry.key, &entry.before) {
+    let to_restore: Vec<(&str, &S::Value)> = entries
+        .iter()
+        .rev()
+        .filter(|entry| {
+            !settings
+                .endpoint_group(&entry.key)
+                .map_or(!transferred.is_empty(), |group| {
+                    transferred.contains(group) || unreadable.contains(group)
+                })
+                && current_values.get(&entry.key) == Some(&entry.after)
+                && entry.before != entry.after
+        })
+        .map(|entry| (entry.key.as_str(), &entry.before))
+        .collect();
+    if !to_restore.is_empty() && settings.write_batch(&to_restore).is_err() {
+        // Fall back to best-effort per-key restoration so one failing key does not block others.
+        for &(key, value) in &to_restore {
+            if let Err(cause) = settings.write(key, value) {
                 error.get_or_insert(cause);
             }
         }
     }
-    if let Err(cause) = settings.notify() { error.get_or_insert(cause); }
+    if let Err(cause) = settings.notify() {
+        error.get_or_insert(cause);
+    }
     error.map_or(Ok(()), Err)
 }
 pub fn apply_all<S: Settings>(
@@ -103,24 +135,30 @@ pub fn apply_all<S: Settings>(
             SnapshotFile::Legacy(entries) => entries,
         };
         let requested: BTreeMap<_, _> = changes.iter().map(|(k, v)| (k, v)).collect();
+        let existing_keys: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+        let existing_values = settings.read_batch(&existing_keys);
         if entries.len() == changes.len()
             && entries.iter().all(|e| {
                 requested.get(&e.key).copied() == Some(&e.after)
-                    && settings.read(&e.key).as_ref().ok() == Some(&e.after)
+                    && existing_values
+                        .get(&e.key)
+                        .and_then(|res| res.as_ref().ok())
+                        == Some(&e.after)
             })
         {
             return Ok(());
         }
         return Err(io::ErrorKind::AlreadyExists.into());
     }
+    let change_keys: Vec<&str> = changes.iter().map(|(k, _)| k.as_str()).collect();
+    let mut before_values = settings.read_batch(&change_keys);
     let entries = changes
         .into_iter()
         .map(|(key, after)| {
-            Ok(Entry {
-                before: settings.read(&key)?,
-                key,
-                after,
-            })
+            let before = before_values
+                .remove(&key)
+                .unwrap_or_else(|| settings.read(&key))?;
+            Ok(Entry { before, key, after })
         })
         .collect::<io::Result<Vec<_>>>()?;
     let snapshot = SnapshotFile::Owned {
@@ -136,11 +174,17 @@ pub fn apply_all<S: Settings>(
     let SnapshotFile::Owned { entries, .. } = snapshot else {
         unreachable!()
     };
-    let result = entries
+    let updates: Vec<(&str, &S::Value)> = entries
         .iter()
         .filter(|e| e.before != e.after)
-        .try_for_each(|e| settings.write(&e.key, &e.after))
-        .and_then(|_| settings.notify());
+        .map(|e| (e.key.as_str(), &e.after))
+        .collect();
+    let result = if updates.is_empty() {
+        Ok(())
+    } else {
+        settings.write_batch(&updates)
+    }
+    .and_then(|_| settings.notify());
     if let Err(error) = result {
         restore_entries(settings, &entries)?;
         std::fs::remove_file(file)?;
@@ -311,5 +355,63 @@ mod tests {
         assert!(restore_all_for_caller(&file, &os, other_pid).unwrap());
         assert!(!file.exists());
         assert_eq!(os.read("port").unwrap(), 0);
+    }
+
+    #[test]
+    fn batch_hooks_reduce_per_key_round_trips_and_preserve_restore() {
+        struct BatchedOs {
+            inner: Os,
+            batch_reads: Cell<usize>,
+            batch_writes: Cell<usize>,
+        }
+        impl Settings for BatchedOs {
+            type Value = u16;
+            fn read(&self, key: &str) -> io::Result<u16> {
+                self.inner.read(key)
+            }
+            fn write(&self, key: &str, v: &u16) -> io::Result<()> {
+                self.inner.write(key, v)
+            }
+            fn read_batch(&self, keys: &[&str]) -> BTreeMap<String, io::Result<u16>> {
+                self.batch_reads.set(self.batch_reads.get() + 1);
+                keys.iter()
+                    .map(|&k| (k.to_owned(), self.inner.read(k)))
+                    .collect()
+            }
+            fn write_batch(&self, updates: &[(&str, &u16)]) -> io::Result<()> {
+                self.batch_writes.set(self.batch_writes.get() + 1);
+                for &(k, v) in updates {
+                    self.inner.write(k, v)?;
+                }
+                Ok(())
+            }
+            fn notify(&self) -> io::Result<()> {
+                self.inner.notify()
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("proxy_snapshot.json");
+        let os = BatchedOs {
+            inner: Os {
+                values: RefCell::default(),
+                fail: Cell::new(false),
+                journal: file.clone(),
+            },
+            batch_reads: Cell::new(0),
+            batch_writes: Cell::new(0),
+        };
+        apply_all(
+            &file,
+            &os,
+            vec![("http".into(), 7890), ("https".into(), 7890), ("mode".into(), 1)],
+        )
+        .unwrap();
+        assert_eq!(os.batch_reads.get(), 1);
+        assert_eq!(os.batch_writes.get(), 1);
+        restore_all(&file, &os).unwrap();
+        assert_eq!(os.batch_reads.get(), 2);
+        assert_eq!(os.batch_writes.get(), 2);
+        assert_eq!(os.read("http").unwrap(), 0);
+        assert!(!file.exists());
     }
 }

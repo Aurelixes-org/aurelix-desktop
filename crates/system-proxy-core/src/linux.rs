@@ -1,5 +1,9 @@
 use super::*;
-use std::process::Command;
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    process::{Command, Stdio},
+};
 
 fn output(program: &str, args: &[&str]) -> io::Result<String> {
     let result = Command::new(program).args(args).output()?;
@@ -9,6 +13,88 @@ fn output(program: &str, args: &[&str]) -> io::Result<String> {
     String::from_utf8(result.stdout)
         .map(|s| s.trim().to_owned())
         .map_err(io::Error::other)
+}
+
+fn gnome_key_to_dconf(key: &str) -> Option<(&'static str, &'static str)> {
+    match key {
+        "org.gnome.system.proxy/mode" => Some(("/", "mode")),
+        "org.gnome.system.proxy/ignore-hosts" => Some(("/", "ignore-hosts")),
+        "org.gnome.system.proxy.http/host" => Some(("http", "host")),
+        "org.gnome.system.proxy.http/port" => Some(("http", "port")),
+        "org.gnome.system.proxy.https/host" => Some(("https", "host")),
+        "org.gnome.system.proxy.https/port" => Some(("https", "port")),
+        "org.gnome.system.proxy.socks/host" => Some(("socks", "host")),
+        "org.gnome.system.proxy.socks/port" => Some(("socks", "port")),
+        _ => None,
+    }
+}
+
+fn dconf_section_to_schema(section: &str) -> Option<&'static str> {
+    match section {
+        "/" => Some("org.gnome.system.proxy"),
+        "http" => Some("org.gnome.system.proxy.http"),
+        "https" => Some("org.gnome.system.proxy.https"),
+        "socks" => Some("org.gnome.system.proxy.socks"),
+        _ => None,
+    }
+}
+
+fn parse_dconf_dump(dump: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let mut current_schema: Option<&'static str> = None;
+    for raw in dump.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(section) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            current_schema = dconf_section_to_schema(section);
+            continue;
+        }
+        if let (Some(schema), Some((k, v))) = (current_schema, line.split_once('=')) {
+            map.insert(format!("{schema}/{}", k.trim()), v.trim().to_owned());
+        }
+    }
+    map
+}
+
+fn format_dconf_load(updates: &[(&str, &String)]) -> Option<String> {
+    let mut grouped: BTreeMap<&'static str, Vec<(&'static str, &str)>> = BTreeMap::new();
+    for &(key, val) in updates {
+        let (section, field) = gnome_key_to_dconf(key)?;
+        grouped.entry(section).or_default().push((field, val.as_str()));
+    }
+    let mut out = String::new();
+    for (section, pairs) in grouped {
+        out.push('[');
+        out.push_str(section);
+        out.push_str("]\n");
+        for (field, val) in pairs {
+            out.push_str(field);
+            out.push('=');
+            out.push_str(val);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    Some(out)
+}
+
+fn dconf_load(payload: &str) -> io::Result<()> {
+    let mut child = Command::new("dconf")
+        .args(["load", "/system/proxy/"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(payload.as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        return Err(io::Error::other(out.status.to_string()));
+    }
+    Ok(())
 }
 enum Adapter {
     Gnome,
@@ -188,6 +274,55 @@ impl transaction::Settings for LinuxSystemProxy {
     }
     fn write(&self, key: &str, v: &String) -> io::Result<()> {
         self.field(key)?.write(v)
+    }
+    fn read_batch(&self, keys: &[&str]) -> BTreeMap<String, io::Result<String>> {
+        let mut results = BTreeMap::new();
+        let mut remaining: Vec<&str> = Vec::new();
+        if matches!(self.adapter, Adapter::Gnome) {
+            if let Ok(dump) = output("dconf", &["dump", "/system/proxy/"]) {
+                let parsed = parse_dconf_dump(&dump);
+                for &key in keys {
+                    if let Some(val) = parsed.get(key) {
+                        results.insert(key.to_owned(), Ok(val.clone()));
+                    } else {
+                        remaining.push(key);
+                    }
+                }
+            } else {
+                remaining.extend_from_slice(keys);
+            }
+        } else {
+            remaining.extend_from_slice(keys);
+        }
+        if !remaining.is_empty() {
+            // Read remaining keys (e.g. GNOME schema defaults not in dconf, or KDE keys) in parallel.
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = remaining
+                    .into_iter()
+                    .map(|key| (key, scope.spawn(move || self.read(key))))
+                    .collect();
+                for (key, handle) in handles {
+                    let res = handle
+                        .join()
+                        .unwrap_or_else(|_| Err(io::Error::other("proxy read thread panicked")));
+                    results.insert(key.to_owned(), res);
+                }
+            });
+        }
+        results
+    }
+    fn write_batch(&self, updates: &[(&str, &String)]) -> io::Result<()> {
+        if matches!(self.adapter, Adapter::Gnome) {
+            if let Some(payload) = format_dconf_load(updates) {
+                if dconf_load(&payload).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        for &(key, value) in updates {
+            self.write(key, value)?;
+        }
+        Ok(())
     }
     fn endpoint_group<'a>(&self, key: &'a str) -> Option<&'a str> {
         let (section, field) = key.split_once('/')?;
