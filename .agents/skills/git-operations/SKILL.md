@@ -24,6 +24,6 @@ Never waiting for the results of the version release.
 - Never commit code directly to the `release` branch.
 - All code changes must be integrated into `main` before release.
 - The `release` branch must only be updated by promoting commits from `main`.
-- Always use `git push origin main:release` to promote code for release.
+- Always use `git push origin main main:release` to promote code for release.
 - Never force-push to `release` without explicit authorization.
 - If the promotion fails due to branch divergence, stop and report the issue. Do not automatically merge, rebase, or overwrite the `release` branch.
