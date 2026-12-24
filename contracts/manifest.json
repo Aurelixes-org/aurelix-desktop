@@ -4,20 +4,20 @@
     "canonicalPath": "/Users/danielssun/Projects/aurelix/packages/contracts",
     "packageName": "@aurelix/contracts",
     "packageVersion": "0.1.0",
-    "gitCommit": "774baec426983a89f9effbe2c44b75eaa9ff817b",
-    "gitShortCommit": "774baec",
+    "gitCommit": "650db6bac667b8dd16d621c8d02d00935a6efe61",
+    "gitShortCommit": "650db6b",
     "gitDirty": false
   },
   "counts": {
-    "totalExports": 372,
-    "totalSchemas": 293,
-    "clientSchemas": 34,
+    "totalExports": 373,
+    "totalSchemas": 294,
+    "clientSchemas": 35,
     "constants": 30,
     "failedSchemas": 0
   },
   "hashes": {
-    "schemasSha256": "ec882aaff7d5b3b05d49bbe2806c18e961beb1ec5c3eb78ec3f91a8c6e3e64ce",
-    "clientSchemasSha256": "821c423233e3d16ef31d96b24781e3fb116e96de79c09f7aaa8d950bacef849b"
+    "schemasSha256": "6d0adce9c9f754db06676cc45ac9acfc2b130d82e5078f82dfdfa8c2fa68591d",
+    "clientSchemasSha256": "d8fa33dafb6a5138f299126c63050bbc885ca72cdac992c8146ef93989ac01d5"
   },
   "clientSchemaNames": [
     "accountCredentialsSchema",
@@ -39,6 +39,7 @@
     "descriptionFormatSchema",
     "deviceArchSchema",
     "deviceMetadataSchema",
+    "devicePlatformSchema",
     "hwidSchema",
     "membershipConnectionCodeSchema",
     "membershipSchema",

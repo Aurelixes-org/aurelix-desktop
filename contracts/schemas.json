@@ -6060,6 +6060,14 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "macos",
+                "android",
+                "ios"
+              ]
+            },
             "osVersion": {
               "type": "string",
               "minLength": 1,
@@ -6069,7 +6077,8 @@
               "type": "string",
               "enum": [
                 "arm64",
-                "x86_64"
+                "x86_64",
+                "armv7"
               ]
             },
             "appVersion": {
@@ -6119,6 +6128,14 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "macos",
+                "android",
+                "ios"
+              ]
+            },
             "deviceName": {
               "type": "string"
             },
@@ -6129,7 +6146,8 @@
               "type": "string",
               "enum": [
                 "arm64",
-                "x86_64"
+                "x86_64",
+                "armv7"
               ]
             },
             "appVersion": {
@@ -6152,6 +6170,7 @@
           "required": [
             "id",
             "hwid",
+            "platform",
             "deviceName",
             "osVersion",
             "arch",
@@ -6190,6 +6209,14 @@
                 "type": "string",
                 "pattern": "^[a-f0-9]{64}$"
               },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "macos",
+                  "android",
+                  "ios"
+                ]
+              },
               "deviceName": {
                 "type": "string"
               },
@@ -6200,7 +6227,8 @@
                 "type": "string",
                 "enum": [
                   "arm64",
-                  "x86_64"
+                  "x86_64",
+                  "armv7"
                 ]
               },
               "appVersion": {
@@ -6223,6 +6251,7 @@
             "required": [
               "id",
               "hwid",
+              "platform",
               "deviceName",
               "osVersion",
               "arch",
@@ -6257,6 +6286,14 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "macos",
+            "android",
+            "ios"
+          ]
+        },
         "deviceName": {
           "type": "string"
         },
@@ -6267,7 +6304,8 @@
           "type": "string",
           "enum": [
             "arm64",
-            "x86_64"
+            "x86_64",
+            "armv7"
           ]
         },
         "appVersion": {
@@ -6290,6 +6328,7 @@
       "required": [
         "id",
         "hwid",
+        "platform",
         "deviceName",
         "osVersion",
         "arch",
@@ -6405,6 +6444,14 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "macos",
+                "android",
+                "ios"
+              ]
+            },
             "osVersion": {
               "type": "string",
               "minLength": 1,
@@ -6414,7 +6461,8 @@
               "type": "string",
               "enum": [
                 "arm64",
-                "x86_64"
+                "x86_64",
+                "armv7"
               ]
             },
             "appVersion": {
@@ -6467,6 +6515,14 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "macos",
+                "android",
+                "ios"
+              ]
+            },
             "osVersion": {
               "type": "string",
               "minLength": 1,
@@ -6476,7 +6532,8 @@
               "type": "string",
               "enum": [
                 "arm64",
-                "x86_64"
+                "x86_64",
+                "armv7"
               ]
             },
             "appVersion": {
@@ -13181,7 +13238,8 @@
       "type": "string",
       "enum": [
         "arm64",
-        "x86_64"
+        "x86_64",
+        "armv7"
       ]
     },
     "deviceMetadataSchema": {
@@ -13190,6 +13248,14 @@
         "hwid": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "macos",
+            "android",
+            "ios"
+          ]
         },
         "osVersion": {
           "type": "string",
@@ -13200,7 +13266,8 @@
           "type": "string",
           "enum": [
             "arm64",
-            "x86_64"
+            "x86_64",
+            "armv7"
           ]
         },
         "appVersion": {
@@ -13222,6 +13289,14 @@
         "deviceName"
       ],
       "additionalProperties": false
+    },
+    "devicePlatformSchema": {
+      "type": "string",
+      "enum": [
+        "macos",
+        "android",
+        "ios"
+      ]
     },
     "disputeEvidenceSchema": {
       "type": "object",
@@ -30195,6 +30270,9 @@
       "enum": [
         "auto",
         "aurelix-macos",
+        "aurelix-android",
+        "aurelix-ios",
+        "sing-box",
         "clash-verge-rev",
         "happ",
         "shadowrocket",
@@ -32856,6 +32934,9 @@
     "subscriptionClients": [
       "auto",
       "aurelix-macos",
+      "aurelix-android",
+      "aurelix-ios",
+      "sing-box",
       "clash-verge-rev",
       "happ",
       "shadowrocket",
@@ -32865,6 +32946,9 @@
     ],
     "subscriptionFormats": [
       "aurelix-macos",
+      "aurelix-android",
+      "aurelix-ios",
+      "sing-box",
       "clash-verge-rev",
       "happ",
       "shadowrocket",

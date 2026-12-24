@@ -5,10 +5,21 @@ import standalone from "ajv/dist/standalone/index.js";
 const bundle = JSON.parse(
   readFileSync(new URL("../contracts/client-schemas.json", import.meta.url)),
 );
+function allowUnknownProperties(schema) {
+  if (Array.isArray(schema)) return schema.map(allowUnknownProperties);
+  if (!schema || typeof schema !== "object") return schema;
+  const next = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === "additionalProperties" && value === false) continue;
+    next[key] = allowUnknownProperties(value);
+  }
+  return next;
+}
+
 const ajv = new Ajv2020({ strict: false, code: { source: true, esm: true } });
 addFormats(ajv);
 const schemas = ["clientAccountSummarySchema", "clientDeviceListSchema"];
-for (const key of schemas) ajv.addSchema(bundle.$defs[key], key);
+for (const key of schemas) ajv.addSchema(allowUnknownProperties(bundle.$defs[key]), key);
 const code = standalone.default(
   ajv,
   Object.fromEntries(schemas.map((key) => [key, key])),
@@ -65,7 +76,7 @@ function ts(schema) {
 }
 const declarations = schemas.map((key, index) => {
   const name = ["Account", "DeviceList"][index];
-  return `export type ${name} = ${ts(bundle.$defs[key])};\nexport function ${key}(value:unknown): value is ${name};`;
+  return `export type ${name} = ${ts(bundle.$defs[key])};\nexport const ${key}: ((value:unknown) => value is ${name}) & { errors?: unknown };`;
 });
 mkdirSync(new URL("../src/contracts/", import.meta.url), { recursive: true });
 writeFileSync(

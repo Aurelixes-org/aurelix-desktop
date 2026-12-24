@@ -303,6 +303,7 @@ export async function refreshDevices(expectedUserId?: string) {
   const epoch = generation;
   const devices = await command<unknown>('devices');
   if (!clientDeviceListSchema(devices)) {
+    diagError('devices', 'clientDeviceListSchema validation failed', clientDeviceListSchema.errors);
     throw { kind: 'serverError', statusCode: 200 };
   }
   if (seq !== deviceSeq || epoch !== generation) return;
@@ -356,6 +357,7 @@ export async function refresh() {
   try {
     const account = await command<unknown>('account');
     if (!clientAccountSummarySchema(account)) {
+      diagError('account', 'clientAccountSummarySchema validation failed', clientAccountSummarySchema.errors);
       throw { kind: 'serverError', statusCode: 200 };
     }
     if (ix !== refreshSeq) return;
