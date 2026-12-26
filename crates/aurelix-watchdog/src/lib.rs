@@ -99,9 +99,13 @@ impl Watchdog {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         #[cfg(windows)]
-        configure_windows_launcher(&mut command);
+        {
+            // Windows has no zombie processes, so launch the detached watchdog directly
+            // in a single spawn instead of going through an intermediary launcher process.
+            command.arg("--detached");
+            configure_windows_launcher(&mut command);
+        }
         let mut child = command.spawn()?;
-        // Keep the pipe open while reaping the intermediary launcher.
         let pipe = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut ready = [0];
         let result = child
@@ -109,6 +113,7 @@ impl Watchdog {
             .take()
             .ok_or(io::ErrorKind::BrokenPipe)?
             .read_exact(&mut ready);
+        #[cfg(not(windows))]
         if !child.wait()?.success() {
             return Err(io::Error::other("watchdog launcher failed"));
         }

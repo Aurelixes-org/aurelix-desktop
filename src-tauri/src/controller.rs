@@ -208,25 +208,46 @@ impl Runtime {
         if let Some(k)=self.kernel.as_ref().filter(|_|enabled){self.connections=Some(kernel::subscribe(app,k,Channel::Connections));}
     }
     pub async fn stop(&mut self,app:&AppHandle)->Result<(),AppNotice>{
+        let started = Instant::now();
+        let need_proxy = self.state.system_proxy || self.owns_proxy.load(Ordering::Acquire);
+        let need_helper = matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun || self.owns_helper.load(Ordering::Acquire);
         diag_info!("kernel","stopping connection (tun={}, system_proxy={}, helper={})",self.state.tun,self.state.system_proxy,matches!(self.kernel,Some(Kernel::Helper)));
         self.cancel_streams();
-        let proxy = if self.state.system_proxy || self.owns_proxy.load(Ordering::Acquire) {
-            platform::restore_proxy(&self.dir).map(|_| ())
-        } else {
-            Ok(())
+        let proxy_dir = self.dir.clone();
+        let proxy_fut = async move {
+            if !need_proxy {
+                return (Ok(()), 0u128);
+            }
+            let t = Instant::now();
+            let res = match tokio::task::spawn_blocking(move || platform::restore_proxy(&proxy_dir).map(|_| ())).await {
+                Ok(r) => r,
+                Err(err) => {
+                    diag_error!("proxy", "restore_proxy task join failed: {err}");
+                    Err(AppNotice::SystemProxyFailed { detail: String::new() })
+                }
+            };
+            (res, t.elapsed().as_millis())
         };
+        let helper_fut = async move {
+            if !need_helper {
+                return (Ok(()), 0u128);
+            }
+            let t = Instant::now();
+            let res = Helper::call(Request::StopCore).await.map(|_| ());
+            (res, t.elapsed().as_millis())
+        };
+        let ((proxy, proxy_ms), (helper, helper_ms)) = tokio::join!(proxy_fut, helper_fut);
         if proxy.is_ok(){
             self.state.system_proxy=false;
             self.owns_proxy.store(false, Ordering::Release);
         }
-        let helper=if matches!(self.kernel,Some(Kernel::Helper)) || self.state.tun || self.owns_helper.load(Ordering::Acquire) {
-            Helper::call(Request::StopCore).await.map(|_|())
-        }else{Ok(())};
         if helper.is_ok(){
             self.state.tun=false;
             self.owns_helper.store(false, Ordering::Release);
         }
+        let t_proc = Instant::now();
         let process=self.process.stop().map_err(|e|{diag_error!("kernel","process.stop failed: {e}");AppNotice::KernelUnavailable});
+        let process_ms = t_proc.elapsed().as_millis();
         if process.is_ok() {
             self.owns_user_core.store(false, Ordering::Release);
             if !self.state.tun{self.kernel=None;}
@@ -239,6 +260,11 @@ impl Runtime {
         let _=app.emit("traffic-tick",serde_json::json!({"up":0,"down":0}));
         let _=app.emit("connections-tick",serde_json::json!({"connections":[],"uploadTotal":0,"downloadTotal":0}));
         self.publish(app);
+        diag_info!(
+            "disconnect-timing",
+            "stop completed total_ms={} proxy_ms={proxy_ms} helper_ms={helper_ms} process_ms={process_ms}",
+            started.elapsed().as_millis()
+        );
         proxy.and(helper).and(process)
     }
 

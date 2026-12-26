@@ -72,11 +72,23 @@ impl MihomoConfigBuilder<'_> {
                 .and_then(Value::as_bool)
                 != Some(true)
         {
-            let dns = "{enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: [223.5.5.5, 119.29.29.29], nameserver: ['https://dns.alidns.com/dns-query']}";
+            let dns = "{enable: true, ipv6: false, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: [223.5.5.5, 119.29.29.29], direct-nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query', '223.5.5.5', '119.29.29.29'], direct-nameserver-follow-policy: false, nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query']}";
             map.insert(
                 "dns".into(),
                 serde_yaml::from_str(dns).map_err(|_| AppNotice::InvalidConfigYAML)?,
             );
+        } else if let Some(Value::Mapping(dns)) = map.get_mut("dns") {
+            if dns.get("enable").and_then(Value::as_bool) == Some(true)
+                && !dns.contains_key("direct-nameserver")
+            {
+                let direct: Value = serde_yaml::from_str(
+                    "['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query', '223.5.5.5', '119.29.29.29']",
+                )
+                .map_err(|_| AppNotice::InvalidConfigYAML)?;
+                dns.insert("direct-nameserver".into(), direct);
+                dns.entry("direct-nameserver-follow-policy".into())
+                    .or_insert(Value::Bool(false));
+            }
         }
         serde_yaml::to_string(&map).map_err(|_| AppNotice::InvalidConfigYAML)
     }
@@ -173,6 +185,8 @@ mod tests {
         assert_eq!(config["tun"]["enable"].as_bool(), Some(true));
         assert_eq!(config["tun"]["dns-hijack"][1], "tcp://any:53");
         assert_eq!(config["dns"]["enable"].as_bool(), Some(true));
+        assert_eq!(config["dns"]["direct-nameserver-follow-policy"].as_bool(), Some(false));
+        assert!(config["dns"]["direct-nameserver"].as_sequence().is_some_and(|s| !s.is_empty()));
 
         let disabled_tun_builder = MihomoConfigBuilder {
             port: 7890,
@@ -194,6 +208,18 @@ mod tests {
         assert_eq!(disabled_cfg["tun"]["strict-route"].as_bool(), Some(true));
         assert_eq!(disabled_cfg["tun"]["dns-hijack"][0], "any:53");
         assert_eq!(disabled_cfg["tun"]["dns-hijack"][1], "tcp://any:53");
+
+        let with_existing_dns = disabled_tun_builder
+            .build("proxies: []\ndns:\n  enable: true\n  nameserver:\n    - https://dns.alidns.com/dns-query\n")
+            .unwrap();
+        let existing_dns_cfg: Value = serde_yaml::from_str(&with_existing_dns).unwrap();
+        assert_eq!(
+            existing_dns_cfg["dns"]["direct-nameserver-follow-policy"].as_bool(),
+            Some(false)
+        );
+        assert!(existing_dns_cfg["dns"]["direct-nameserver"]
+            .as_sequence()
+            .is_some_and(|s| !s.is_empty()));
     }
     #[test]
     fn offline_profile() {

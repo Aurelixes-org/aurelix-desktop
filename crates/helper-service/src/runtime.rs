@@ -2,7 +2,7 @@ use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice};
 use helper_client::{read_frame,write_frame,Feed,Request,Response,StartOptions,Stream};
 use mihomo_core::{client::{Feed as CoreFeed,MihomoClient}, process::{self,MihomoProcessManager}, process_exit, LocalController,MihomoConfigBuilder};
 use serde_json::{json,Value};
-use std::{fs,io::{self,Write},path::{Path,PathBuf},sync::Arc,time::Duration};
+use std::{fs,io::{self,Write},path::{Path,PathBuf},sync::Arc,time::{Duration,Instant}};
 use tokio::{io::{AsyncWriteExt,BufReader}, sync::{watch,Mutex,Semaphore},time::timeout};
 use futures_util::StreamExt;
 use tempfile::NamedTempFile;
@@ -44,8 +44,13 @@ impl Runtime{
     }
     fn config(&self)->PathBuf{self.home.join("active.yaml")}
     pub fn stop(&mut self)->Result<Value,AppNotice>{
+        let started=Instant::now();
+        let t_dns=Instant::now();
         let dns=platform::restore_dns(&self.home).map_err(io_notice);
+        let dns_ms=t_dns.elapsed().as_millis();
+        let t_core=Instant::now();
         let core=self.process.stop().map_err(io_notice);
+        let core_ms=t_core.elapsed().as_millis();
         #[cfg(target_os="linux")]
         let socket=if core.is_ok(){mihomo_core::unix_controller::UnixController::helper().and_then(|socket|socket.remove()).map_err(io_notice)}else{Ok(())};
         #[cfg(windows)]
@@ -57,6 +62,7 @@ impl Runtime{
         self.generation.send_modify(|n|*n=n.wrapping_add(1));
         match fs::remove_file(self.config()){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(io_notice(e))}
         socket?;
+        diag_info!("helper-timing","stop completed total_ms={} dns_ms={dns_ms} core_stop_ms={core_ms}",started.elapsed().as_millis());
         Ok(json!({"running":false}))
     }
     pub fn reap(&mut self)->Result<(),AppNotice>{
@@ -102,23 +108,38 @@ impl Runtime{
                 });
             }).map_err(io_notice)
         };
+        let started=Instant::now();
         let owner_monitor=monitor(peer.pid())?;
         if !peer.alive()? {return Err(AppNotice::KernelNotReady)}
+        let t_build=Instant::now();
         let config=self.config();atomic_file(&config,&self.build(&options)?).map_err(io_notice)?;
+        let build_ms=t_build.elapsed().as_millis();
+        let t_spawn=Instant::now();
         self.process.start_privileged(&self.exe,&self.home,&config).map_err(io_notice)?;
+        let spawn_ms=t_spawn.elapsed().as_millis();
         self.owner=Some(peer);
         let enable_tun=options.tun;
         let initialize=async{
             let pid=self.process.pid().ok_or(AppNotice::KernelNotReady)?;
             self.monitors=Some((owner_monitor,monitor(pid)?));
+            let t_ready=Instant::now();
             tokio::select! {
                 ready=self.client.wait_ready_with_check(||self.process.exit_status().map(|s|s.to_string()))=>ready?,
                 _=death.changed()=>return Err(AppNotice::KernelNotReady),
             }
+            let ready_ms=t_ready.elapsed().as_millis();
             if *death.borrow(){return Err(AppNotice::KernelNotReady)}
+            let mut dns_ms=0u128;
             if enable_tun{
+                let t_dns=Instant::now();
                 platform::takeover_dns(&self.home).map_err(|e|{diag_error!("helper","takeover_dns failed: {e}");AppNotice::SystemProxyFailed{detail:String::new()}})?;
+                dns_ms=t_dns.elapsed().as_millis();
             }
+            diag_info!(
+                "helper-timing",
+                "start completed tun={enable_tun} total_ms={} build_ms={build_ms} spawn_ms={spawn_ms} wait_ready_ms={ready_ms} dns_ms={dns_ms}",
+                started.elapsed().as_millis()
+            );
             Ok::<_,AppNotice>(())
         }.await;
         if let Err(err)=initialize{self.stop()?;return Err(err)}

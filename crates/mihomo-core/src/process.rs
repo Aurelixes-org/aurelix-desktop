@@ -4,6 +4,9 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+};
+#[cfg(unix)]
+use std::{
     thread,
     time::{Duration, Instant},
 };
@@ -36,6 +39,43 @@ pub fn recover_records_for_owner(
     result
 }
 
+#[cfg(windows)]
+fn process_start_time(pid: u32) -> Option<u64> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    const WINDOWS_TO_UNIX_EPOCH_SECS: u64 = 11_644_473_600;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let owned = OwnedHandle::from_raw_handle(handle);
+        let mut created: FILETIME = std::mem::zeroed();
+        let mut exit: FILETIME = std::mem::zeroed();
+        let mut kernel: FILETIME = std::mem::zeroed();
+        let mut user: FILETIME = std::mem::zeroed();
+        if GetProcessTimes(
+            owned.as_raw_handle(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        ) == 0
+        {
+            return None;
+        }
+        if exit.dwHighDateTime != 0 || exit.dwLowDateTime != 0 {
+            return None;
+        }
+        let ticks = ((created.dwHighDateTime as u64) << 32) | (created.dwLowDateTime as u64);
+        Some((ticks / 10_000_000).saturating_sub(WINDOWS_TO_UNIX_EPOCH_SECS))
+    }
+}
+
+#[cfg(not(windows))]
 fn process_start_time(pid: u32) -> Option<u64> {
     let id = Pid::from_u32(pid);
     let mut system = System::new();
@@ -65,6 +105,19 @@ struct Identity {
     owner_started: Option<u64>,
 }
 impl Identity {
+    fn for_spawned(pid: u32, executable: &Path, config: &Path) -> io::Result<Self> {
+        let started = process_start_time(pid).ok_or(io::ErrorKind::NotFound)?;
+        let self_pid = std::process::id();
+        Ok(Self {
+            pid,
+            started,
+            executable: executable.to_owned(),
+            config: config.to_owned(),
+            owner_pid: Some(self_pid),
+            owner_started: process_start_time(self_pid),
+        })
+    }
+
     fn read(pid: u32, executable: &Path, config: &Path) -> io::Result<Self> {
         let id = Pid::from_u32(pid);
         let mut system = System::new();
@@ -200,7 +253,7 @@ impl MihomoProcessManager {
             }
         };
         let save = (|| {
-            let id = Identity::read(pid, &exe, &config)?;
+            let id = Identity::for_spawned(pid, &exe, &config)?;
             let mut file =
                 NamedTempFile::new_in(self.record.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
             serde_json::to_writer(&mut file, &id)?;
@@ -284,12 +337,14 @@ impl MihomoProcessManager {
         };
         if child.try_wait()?.is_none() {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(child.id() as i32, libc::SIGTERM);
-            }
-            let deadline = Instant::now() + Duration::from_millis(700);
-            while child.try_wait()?.is_none() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(20))
+            {
+                unsafe {
+                    libc::kill(child.id() as i32, libc::SIGTERM);
+                }
+                let deadline = Instant::now() + Duration::from_millis(700);
+                while child.try_wait()?.is_none() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(20))
+                }
             }
             if child.try_wait()?.is_none() {
                 child.kill()?;

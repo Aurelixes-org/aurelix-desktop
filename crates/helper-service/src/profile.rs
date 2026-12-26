@@ -69,7 +69,25 @@ pub fn render(options:&StartOptions)->Result<String,AppNotice>{
     }
     let mut config=Map::new();config.insert("proxies".into(),nodes.into());config.insert("proxy-groups".into(),groups.into());config.insert("rules".into(),rules.clone().into());
     config.insert("geodata-mode".into(),true.into());
-    config.insert("dns".into(),json!({"enable":true,"ipv6":false,"enhanced-mode":"fake-ip","fake-ip-range":"198.18.0.1/16","fake-ip-filter":["+.lan","+.local","+.home.arpa","+.aurelixes.link","+.aurelixes.com"],"default-nameserver":["223.5.5.5","119.29.29.29"],"proxy-server-nameserver":["223.5.5.5","119.29.29.29"],"nameserver":["https://dns.alidns.com/dns-query"],"nameserver-policy":{"+.aurelixes.link":["https://dns.alidns.com/dns-query"],"+.aurelixes.com":["https://dns.alidns.com/dns-query"],"geosite:cn":["https://dns.alidns.com/dns-query"],"geosite:geolocation-!cn":["https://1.1.1.1/dns-query"]},"fallback":["https://1.1.1.1/dns-query"],"fallback-filter":{"geoip":true,"geoip-code":"CN"}}));
+    config.insert("dns".into(),json!({
+        "enable":true,
+        "ipv6":false,
+        "enhanced-mode":"fake-ip",
+        "fake-ip-range":"198.18.0.1/16",
+        "fake-ip-filter":["+.lan","+.local","+.home.arpa","+.aurelixes.link","+.aurelixes.com"],
+        "default-nameserver":["223.5.5.5","119.29.29.29"],
+        "proxy-server-nameserver":["223.5.5.5","119.29.29.29"],
+        "direct-nameserver":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query","223.5.5.5","119.29.29.29"],
+        "direct-nameserver-follow-policy":false,
+        "nameserver":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"],
+        "nameserver-policy":{
+            "+.aurelixes.link":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"],
+            "+.aurelixes.com":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"],
+            "geosite:cn":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]
+        },
+        "fallback":["https://1.1.1.1/dns-query","https://doh.pub/dns-query"],
+        "fallback-filter":{"geoip":true,"geoip-code":"CN"}
+    }));
     serde_yaml::to_string(&config).map_err(|_|invalid())
 }
 #[cfg(test)]
@@ -80,5 +98,8 @@ mod tests{
         let cfg:Value=serde_yaml::from_str(&render(&options).unwrap()).unwrap();
         assert!(cfg.get("external-controller").is_none());assert!(cfg.get("external-ui").is_none());
         assert_eq!(cfg["proxy-groups"][0]["name"],"Select");
+        assert_eq!(cfg["dns"]["direct-nameserver-follow-policy"], false);
+        assert!(cfg["dns"]["direct-nameserver"].as_array().is_some_and(|a| !a.is_empty()));
+        assert!(cfg["dns"]["nameserver-policy"].get("geosite:geolocation-!cn").is_none());
     }
 }

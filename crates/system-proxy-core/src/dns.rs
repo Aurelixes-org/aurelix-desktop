@@ -180,10 +180,18 @@ pub mod linux {
 #[cfg(windows)]
 pub mod windows {
     use super::*;
+    use aurelix_shared::{diag_info, diag_warn};
+    use std::time::Instant;
     use transaction::Settings;
     use windows_sys::{core::{w, GUID}, Win32::{
         Foundation::FreeLibrary,
-        NetworkManagement::IpHelper::{DNS_INTERFACE_SETTINGS, DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_NAMESERVER},
+        NetworkManagement::{
+            IpHelper::{
+                ConvertInterfaceGuidToLuid, ConvertInterfaceLuidToIndex, DNS_INTERFACE_SETTINGS,
+                DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_NAMESERVER,
+            },
+            Ndis::NET_LUID_LH,
+        },
         System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
     }};
     #[link(name = "dnsapi")]
@@ -216,6 +224,7 @@ pub mod windows {
             })
         }
         fn write(&self, key: &str, value: &Servers) -> io::Result<()> {
+            let started = Instant::now();
             let guid = uuid::Uuid::parse_str(key).map_err(io::Error::other)?;
             let ip_list = value
                 .static_servers
@@ -225,29 +234,138 @@ pub mod windows {
                     s.parse::<std::net::IpAddr>().map_err(io::Error::other)
                 })
                 .collect::<io::Result<Vec<_>>>()?;
+            let all_ipv4 = ip_list.iter().all(std::net::IpAddr::is_ipv4);
             // Prefer the native API. Previous Windows 10 releases expose only the legacy path.
-            if ip_list.iter().all(std::net::IpAddr::is_ipv4)
-                && set_native(guid, &ip_list.iter().map(ToString::to_string).collect::<Vec<_>>().join(","))
-                && (!ip_list.is_empty() || self.read(key)?.static_servers.is_empty()) {
-                return Ok(());
+            if all_ipv4 {
+                let joined = ip_list
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                match set_native(guid, &joined) {
+                    Ok(()) if !ip_list.is_empty() || self.read(key)?.static_servers.is_empty() => {
+                        diag_info!(
+                            "dns",
+                            "SetInterfaceDnsSettings succeeded guid={guid} servers={joined:?} elapsed_ms={}",
+                            started.elapsed().as_millis()
+                        );
+                        return Ok(());
+                    }
+                    Ok(()) => {
+                        diag_warn!(
+                            "dns",
+                            "SetInterfaceDnsSettings returned 0 for DHCP reset but NameServer remained set guid={guid} elapsed_ms={}",
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    Err(code) => {
+                        diag_warn!(
+                            "dns",
+                            "SetInterfaceDnsSettings failed guid={guid} code={code} elapsed_ms={}",
+                            started.elapsed().as_millis()
+                        );
+                    }
+                }
+                if let Some(if_index) = interface_index(guid) {
+                    let netsh_started = Instant::now();
+                    match set_netsh(if_index, &ip_list) {
+                        Ok(()) => {
+                            diag_info!(
+                                "dns",
+                                "netsh DNS fallback succeeded guid={guid} if_index={if_index} elapsed_ms={}",
+                                netsh_started.elapsed().as_millis()
+                            );
+                            return Ok(());
+                        }
+                        Err(err) => {
+                            diag_warn!(
+                                "dns",
+                                "netsh DNS fallback failed guid={guid} if_index={if_index}: {err}"
+                            );
+                        }
+                    }
+                }
             }
+            let ps_started = Instant::now();
             let mode = if ip_list.is_empty() {
                 "-ResetServerAddresses".into()
             } else {
                 format!("-ServerAddresses @('{}')", ip_list.iter().map(ToString::to_string).collect::<Vec<_>>().join("','"))
             };
             let script=format!("$ErrorActionPreference='Stop'; $nic=Get-NetAdapter -IncludeHidden | Where-Object InterfaceGuid -eq '{{{guid}}}'; if ($null -eq $nic) {{throw 1}}; Set-DnsClientServerAddress -InterfaceIndex $nic.ifIndex {mode}");
-            output(
+            let res = output(
                 "powershell.exe",
                 &["-NonInteractive", "-NoProfile", "-Command", &script],
             )
-            .map(|_| ())
+            .map(|_| ());
+            diag_warn!(
+                "dns",
+                "powershell DNS fallback finished guid={guid} ok={} elapsed_ms={}",
+                res.is_ok(),
+                ps_started.elapsed().as_millis()
+            );
+            res
         }
         fn notify(&self) -> io::Result<()> {
             if unsafe { DnsFlushResolverCache() } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
         }
     }
-    fn set_native(id: uuid::Uuid, servers: &str) -> bool {
+    fn interface_index(id: uuid::Uuid) -> Option<u32> {
+        let guid = GUID::from_u128(id.as_u128());
+        let mut luid: NET_LUID_LH = unsafe { std::mem::zeroed() };
+        let mut index = 0u32;
+        unsafe {
+            if ConvertInterfaceGuidToLuid(&guid, &mut luid) != 0 {
+                return None;
+            }
+            if ConvertInterfaceLuidToIndex(&luid, &mut index) != 0 || index == 0 {
+                return None;
+            }
+        }
+        Some(index)
+    }
+    fn set_netsh(index: u32, ip_list: &[std::net::IpAddr]) -> io::Result<()> {
+        let name_arg = format!("name={index}");
+        if ip_list.is_empty() {
+            output(
+                "netsh",
+                &["interface", "ipv4", "set", "dnsservers", &name_arg, "source=dhcp"],
+            )?;
+            return Ok(());
+        }
+        let first = format!("address={}", ip_list[0]);
+        output(
+            "netsh",
+            &[
+                "interface",
+                "ipv4",
+                "set",
+                "dnsservers",
+                &name_arg,
+                "source=static",
+                &first,
+                "register=primary",
+                "validate=no",
+            ],
+        )?;
+        for ip in &ip_list[1..] {
+            let addr = format!("address={ip}");
+            output(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv4",
+                    "add",
+                    "dnsservers",
+                    &name_arg,
+                    &addr,
+                    "validate=no",
+                ],
+            )?;
+        }
+        Ok(())
+    }
+    fn set_native(id: uuid::Uuid, servers: &str) -> Result<(), u32> {
         let mut names = servers.encode_utf16().chain([0]).collect::<Vec<_>>();
         let settings = DNS_INTERFACE_SETTINGS {
             Version: DNS_INTERFACE_SETTINGS_VERSION1,
@@ -257,14 +375,14 @@ pub mod windows {
         };
         unsafe {
             let library = LoadLibraryExW(w!("iphlpapi.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-            if library.is_null() { return false; }
+            if library.is_null() { return Err(u32::MAX); }
             let set = GetProcAddress(library, c"SetInterfaceDnsSettings".as_ptr().cast());
-            let success = if let Some(set) = set {
+            let status = if let Some(set) = set {
                 let set: unsafe extern "system" fn(GUID, *const DNS_INTERFACE_SETTINGS) -> u32 = std::mem::transmute(set);
-                set(GUID::from_u128(id.as_u128()), &settings) == 0
-            } else { false };
+                set(GUID::from_u128(id.as_u128()), &settings)
+            } else { u32::MAX };
             FreeLibrary(library);
-            success
+            if status == 0 { Ok(()) } else { Err(status) }
         }
     }
     pub fn takeover(directory: &Path, id: uuid::Uuid) -> io::Result<()> {

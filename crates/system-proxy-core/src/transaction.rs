@@ -40,6 +40,43 @@ enum SnapshotFile<V> {
     Legacy(Vec<Entry<V>>),
 }
 
+#[cfg(windows)]
+fn process_start_time(pid: u32) -> Option<u64> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    const WINDOWS_TO_UNIX_EPOCH_SECS: u64 = 11_644_473_600;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let owned = OwnedHandle::from_raw_handle(handle);
+        let mut created: FILETIME = std::mem::zeroed();
+        let mut exit: FILETIME = std::mem::zeroed();
+        let mut kernel: FILETIME = std::mem::zeroed();
+        let mut user: FILETIME = std::mem::zeroed();
+        if GetProcessTimes(
+            owned.as_raw_handle(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        ) == 0
+        {
+            return None;
+        }
+        if exit.dwHighDateTime != 0 || exit.dwLowDateTime != 0 {
+            return None;
+        }
+        let ticks = ((created.dwHighDateTime as u64) << 32) | (created.dwLowDateTime as u64);
+        Some((ticks / 10_000_000).saturating_sub(WINDOWS_TO_UNIX_EPOCH_SECS))
+    }
+}
+
+#[cfg(not(windows))]
 fn process_start_time(pid: u32) -> Option<u64> {
     let id = sysinfo::Pid::from_u32(pid);
     let mut system = sysinfo::System::new();

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+aurelix-shared.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
@@ -12,5 +13,5 @@ sysinfo = "0.33"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = {version="0.61",features=["Win32_Networking_WinInet","Win32_NetworkManagement_IpHelper","Win32_System_LibraryLoader","Win32_System_Threading"]}
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Networking_WinInet","Win32_NetworkManagement_IpHelper","Win32_NetworkManagement_Ndis","Win32_System_LibraryLoader","Win32_System_Threading"]}
 uuid = "1"
