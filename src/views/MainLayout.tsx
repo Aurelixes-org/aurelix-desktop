@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Gauge, Workflow, ArrowLeftRight, ScrollText, Settings } from 'lucide-react';
+import { Gauge, Workflow, GitBranch, ArrowLeftRight, ScrollText, Settings } from 'lucide-react';
 import { useCopy } from '../i18n/format';
 import { BrandMark, Rates, statusLabel } from '../components/common';
-import { loadProxies, report, useApp } from '../stores/desktop';
+import { loadProxies, loadRules, report, useApp } from '../stores/desktop';
 import { OverviewView } from './OverviewView';
 import { ProxiesView } from './ProxiesView';
+import { RulesView } from './RulesView';
 import { ConnectionsView } from './ConnectionsView';
 import { LogsView } from './LogsView';
 import { SettingsView } from './SettingsView';
@@ -12,6 +13,7 @@ import { SettingsView } from './SettingsView';
 const pages = [
   ['navOverview', Gauge, OverviewView],
   ['navProxies', Workflow, ProxiesView],
+  ['navRules', GitBranch, RulesView],
   ['navConnections', ArrowLeftRight, ConnectionsView],
   ['navLogs', ScrollText, LogsView],
   ['navSettings', Settings, SettingsView],
@@ -33,6 +35,7 @@ export function MainLayout() {
   const { t } = useCopy(), [index, setIndex] = useState(0);
   useEffect(() => {
     void loadProxies().catch(report);
+    void loadRules().catch(report);
   }, []);
   const View = pages[index][2];
   return (

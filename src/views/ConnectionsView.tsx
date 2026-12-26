@@ -1,12 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { ArrowLeftRight, Pause, Play, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, Check, GitBranch, Pause, Play, Search, Trash2, X } from 'lucide-react';
 import { Empty, Page, Panel } from '../components/common';
 import { displayNode } from '../i18n/displayNode';
 import { bytes, fmt, useCopy } from '../i18n/format';
+import { isValidIPv6 } from '../lib/rules';
 import {
+  addCustomRule,
   command,
   report,
   useApp,
@@ -14,6 +16,8 @@ import {
   useTraffic,
   type Connection,
   type Connections,
+  type CustomRuleAction,
+  type CustomRuleMatchType,
 } from '../stores/desktop';
 
 const ROW_HEIGHT = 56;
@@ -175,7 +179,77 @@ export function ConnectionsView() {
   const [frozen, setFrozen] = useState<Connections | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(420);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{
+    host: string | null;
+    ip: string | null;
+    left: number;
+    top: number;
+  } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onDown = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+    };
+  }, [menu]);
+
+  const actionLabels: Record<CustomRuleAction, string> = {
+    DIRECT: t.rulesActionDirect,
+    PROXY: t.rulesActionProxy,
+    REJECT: t.rulesActionReject,
+  };
+
+  function openQuickMenu(conn: Connection, x: number, y: number) {
+    const host = conn.metadata.host?.trim() || null;
+    const ip = conn.metadata.destinationIP?.trim() || null;
+    if (!host && !ip) return;
+    const menuWidth = 220;
+    const menuHeight = (host ? 116 : 0) + (ip ? 116 : 0) + 16;
+    const left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - menuWidth - 8));
+    const top = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - menuHeight - 8));
+    setMenu({ host, ip, left, top });
+  }
+
+  function openQuickMenuFromButton(conn: Connection, e: ReactMouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    openQuickMenu(conn, rect.right - 220, rect.bottom + 4);
+  }
+
+  async function applyQuickRule(
+    rawInput: string,
+    matchType: CustomRuleMatchType,
+    action: CustomRuleAction
+  ) {
+    setMenu(null);
+    try {
+      const rule = await addCustomRule(rawInput, matchType, action);
+      setFeedback(fmt(t.connectionsQuickRuleAppliedFormat, rule.value, actionLabels[action]));
+    } catch (err) {
+      report(err);
+    }
+  }
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -306,6 +380,21 @@ export function ConnectionsView() {
         uploadTotal={currentData.uploadTotal}
       />
 
+      {feedback && (
+        <aside className="info" role="status">
+          <Check size={15} />
+          <span>{feedback}</span>
+          <button
+            type="button"
+            className="icon"
+            aria-label={t.close}
+            onClick={() => setFeedback(null)}
+          >
+            <X size={14} />
+          </button>
+        </aside>
+      )}
+
       <Panel className="stream-panel">
         {!running
           ? (
@@ -350,11 +439,19 @@ export function ConnectionsView() {
                           const chain = conn.chains[0]
                             ? displayNode(conn.chains[0])
                             : t.notAvailable;
+                          const canRule = Boolean(
+                            conn.metadata.host?.trim() || conn.metadata.destinationIP?.trim()
+                          );
                           return (
                             <div
                               key={conn.id}
                               className="conn-row"
                               style={{ height: `${ROW_HEIGHT}px` }}
+                              onContextMenu={(e) => {
+                                if (!canRule) return;
+                                e.preventDefault();
+                                openQuickMenu(conn, e.clientX, e.clientY);
+                              }}
                             >
                               <div className="conn-main">
                                 <strong className="mono truncate" title={host}>
@@ -382,18 +479,31 @@ export function ConnectionsView() {
                                   {bytes(conn.upload, locale)}
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                className="icon"
-                                aria-label={t.connectionsCloseHelp}
-                                title={t.connectionsCloseHelp}
-                                onClick={() =>
-                                  void command('close_connection', { id: conn.id }).catch(
-                                    report
-                                  )}
-                              >
-                                <X size={14} />
-                              </button>
+                              <div className="conn-actions">
+                                {canRule && (
+                                  <button
+                                    type="button"
+                                    className="icon"
+                                    aria-label={t.connectionsQuickRuleHelp}
+                                    title={t.connectionsQuickRuleHelp}
+                                    onClick={(e) => openQuickMenuFromButton(conn, e)}
+                                  >
+                                    <GitBranch size={14} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="icon"
+                                  aria-label={t.connectionsCloseHelp}
+                                  title={t.connectionsCloseHelp}
+                                  onClick={() =>
+                                    void command('close_connection', { id: conn.id }).catch(
+                                      report
+                                    )}
+                                >
+                                  <X size={14} />
+                                </button>
+                              </div>
                             </div>
                           );
                         })}
@@ -402,6 +512,64 @@ export function ConnectionsView() {
                   </div>
                 )}
       </Panel>
+      {menu && createPortal(
+        <div
+          ref={menuRef}
+          className="quick-menu"
+          role="menu"
+          style={{ top: menu.top, left: menu.left }}
+        >
+          {menu.host && (
+            <div className="quick-menu-group">
+              <div className="quick-menu-title truncate" title={menu.host}>
+                {t.connectionsQuickRuleDomainGroup}
+                {' · '}
+                <span className="mono">{menu.host}</span>
+              </div>
+              {(['DIRECT', 'PROXY', 'REJECT'] as const).map((action) => (
+                <button
+                  key={`host-${action}`}
+                  type="button"
+                  role="menuitem"
+                  className="quick-menu-item"
+                  onClick={() => void applyQuickRule(menu.host!, 'DOMAIN-SUFFIX', action)}
+                >
+                  <span className={`quick-menu-dot ${action === 'DIRECT' ? 'green' : action === 'REJECT' ? 'danger' : 'accent'}`} />
+                  <span>{actionLabels[action]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {menu.host && menu.ip && <div className="quick-menu-sep" />}
+          {menu.ip && (
+            <div className="quick-menu-group">
+              <div className="quick-menu-title truncate" title={menu.ip}>
+                {t.connectionsQuickRuleIpGroup}
+                {' · '}
+                <span className="mono">{menu.ip}</span>
+              </div>
+              {(['DIRECT', 'PROXY', 'REJECT'] as const).map((action) => (
+                <button
+                  key={`ip-${action}`}
+                  type="button"
+                  role="menuitem"
+                  className="quick-menu-item"
+                  onClick={() =>
+                    void applyQuickRule(
+                      menu.ip!,
+                      isValidIPv6(menu.ip!) ? 'IP-CIDR6' : 'IP-CIDR',
+                      action
+                    )}
+                >
+                  <span className={`quick-menu-dot ${action === 'DIRECT' ? 'green' : action === 'REJECT' ? 'danger' : 'accent'}`} />
+                  <span>{actionLabels[action]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>,
+        document.body
+      )}
     </Page>
   );
 }

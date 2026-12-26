@@ -15,6 +15,8 @@ pub struct StartOptions{
     pub log_level:String,
     #[serde(default)]
     pub tun:bool,
+    #[serde(default)]
+    pub custom_rules:Vec<aurelix_shared::rules::CustomRule>,
 }
 
 #[derive(Serialize,Deserialize,Copy,Clone,PartialEq,Eq)]
@@ -31,7 +33,7 @@ pub enum Request{
     #[serde(rename = "stopMihomo")]
     StopLegacyCore,
     RecoverOwner{pid:u32},
-    Version,Proxies,SetMode{mode:ProxyMode},SetTun{enable:bool},Select{group:String,node:String},CloseConnections{id:Option<Uuid>},Subscribe{feed:Feed}
+    Version,Proxies,Connections,SetMode{mode:ProxyMode},SetTun{enable:bool},Select{group:String,node:String},CloseConnections{id:Option<Uuid>},Subscribe{feed:Feed}
 }
 
 #[derive(Serialize,Deserialize)]

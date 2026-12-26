@@ -10,7 +10,11 @@ use aurelix_service::{
     profile::{Profile,ProfileManager},
     DeviceMetadata,
 };
-use aurelix_shared::{diag_error,diag_info,diag_warn,AppNotice,ProxyMode};
+use aurelix_shared::{
+    diag_error, diag_info, diag_warn,
+    rules::{parse_custom_rule_input, CustomRule, CustomRuleAction, CustomRuleMatchType, RuleStore},
+    AppNotice, ProxyMode,
+};
 use chrono::Utc;
 use helper_client::{PrivilegedHelperClient as Helper,Request};
 use mihomo_core::{client::MihomoClient,process::{self,MihomoProcessManager},MihomoYAMLProxyParser};
@@ -42,6 +46,7 @@ pub struct AppController {
 pub struct Runtime {
     pub state:DesktopState,
     pub dir:PathBuf,
+    pub rules:RuleStore,
     pub(crate) process:MihomoProcessManager,
     pub(crate) watchdog:aurelix_watchdog::Watchdog,
     pub kernel:Option<Kernel>,
@@ -78,6 +83,10 @@ impl AppController {
         #[cfg(windows)]
         fs::create_dir_all(&dir)?;
         let prefs=Preferences::load(&dir)?;
+        let rules=RuleStore::load(&dir).unwrap_or_else(|e|{
+            diag_warn!("rules","failed to load custom_rules.json: {e}");
+            RuleStore::default()
+        });
         aurelix_shared::diag::set_enabled(prefs.debug_log);
         diag_info!("app","opened controller data_dir={} debug_log={}",dir.display(),prefs.debug_log);
         let process=MihomoProcessManager::new(dir.join(process::CORE_PID_FILE));
@@ -96,6 +105,7 @@ impl AppController {
                 active_plan_name: None,
             },
             dir,
+            rules,
             process,
             watchdog: Default::default(),
             kernel: None,
@@ -559,7 +569,7 @@ impl Runtime {
             }
             diag_info!("kernel","starting helper kernel (tun={}) port={}",prefs.preferred_tun,prefs.port);
             self.owns_helper.store(true, Ordering::Release);
-            if let Err(err) = Helper::call(Request::StartCore(kernel::options(profile,prefs,prefs.preferred_tun))).await {
+            if let Err(err) = Helper::call(Request::StartCore(kernel::options(profile,prefs,prefs.preferred_tun,self.rules.rules()))).await {
                 self.owns_helper.store(false, Ordering::Release);
                 return Err(err);
             }
@@ -570,7 +580,7 @@ impl Runtime {
             diag_info!("kernel","starting user kernel port={}",prefs.port);
             platform::ensure_geodata(app,&self.dir);
             self.ensure_writable_cache_db();
-            let endpoint=platform::write_config(profile,prefs,&self.dir)?;
+            let endpoint=platform::write_config(profile,prefs,self.rules.rules(),&self.dir)?;
             let sidecar=platform::sidecar().map_err(|_|AppNotice::KernelUnavailable)?;
             self.owns_user_core.store(true, Ordering::Release);
             if let Err(e) = self.process.start(&sidecar,&self.dir,&self.dir.join("runtime.yaml")) {
@@ -624,7 +634,7 @@ impl Runtime {
     async fn reload(&mut self,app:&AppHandle,source:&str,prefs:&Preferences)->Result<(),AppNotice>{
         let Some(k)=self.kernel.clone() else{return Ok(())};
         self.cancel_streams();
-        let result=k.reload(source,prefs,&self.dir).await;
+        let result=k.reload(source,prefs,self.rules.rules(),&self.dir).await;
         if let Err(e)=result{self.stop(app).await?;return Err(e)}
         let result = self.refresh_proxy_groups(source,prefs,true).await;
         self.listen(app);
@@ -992,6 +1002,130 @@ impl Runtime {
         self.state.prefs.active_plan_id=None;self.state.active_plan_name=None;self.state.prefs.selected.clear();self.state.prefs.favorites.clear();self.proxy_groups.clear();
         self.state.prefs.save(&self.dir)
     }
+    pub fn custom_rules(&self) -> Vec<CustomRule> {
+        self.rules.rules().to_vec()
+    }
+
+    async fn apply_rule_change(&mut self, app: &AppHandle, affected: &[CustomRule]) -> Result<(), AppNotice> {
+        let _ = app.emit("rules-updated", self.rules.rules());
+        if !self.state.running {
+            return Ok(());
+        }
+        let Some(id) = self.state.prefs.active_plan_id else {
+            return Ok(());
+        };
+        let profile = self.profile(id)?;
+        let prefs = self.state.prefs.clone();
+        self.reload(app, &profile.yaml, &prefs).await?;
+        if !affected.is_empty() {
+            self.close_matching_connections(affected).await;
+        }
+        Ok(())
+    }
+
+    async fn close_matching_connections(&self, rules: &[CustomRule]) {
+        let Some(kernel) = self.kernel.as_ref() else {
+            return;
+        };
+        let snapshot = match kernel.connections().await {
+            Ok(v) => v,
+            Err(err) => {
+                diag_warn!("rules", "fetch active connections for rule match failed: {err:?}");
+                return;
+            }
+        };
+        let Some(list) = snapshot.get("connections").and_then(Value::as_array) else {
+            return;
+        };
+        let mut ids = Vec::new();
+        for conn in list {
+            let Some(id_str) = conn.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Ok(id) = Uuid::parse_str(id_str) else {
+                continue;
+            };
+            let meta = conn.get("metadata");
+            let host = meta.and_then(|m| m.get("host")).and_then(Value::as_str);
+            let dest_ip = meta.and_then(|m| m.get("destinationIP")).and_then(Value::as_str);
+            if rules.iter().any(|rule| rule.matches_connection(host, dest_ip)) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        diag_info!("rules", "closing {} active connections matching updated rule(s)", ids.len());
+        let results = futures_util::future::join_all(
+            ids.into_iter().map(|id| kernel.close(Some(id))),
+        )
+        .await;
+        for res in results {
+            if let Err(err) = res {
+                diag_warn!("rules", "close matching connection failed: {err:?}");
+            }
+        }
+    }
+
+    pub async fn add_custom_rule(
+        &mut self,
+        app: &AppHandle,
+        raw_input: String,
+        preferred_match_type: Option<CustomRuleMatchType>,
+        action: CustomRuleAction,
+    ) -> Result<CustomRule, AppNotice> {
+        let parsed = parse_custom_rule_input(&raw_input, preferred_match_type)
+            .map_err(AppNotice::from)?;
+        let rule = self.rules.upsert(parsed.match_type, parsed.value, action);
+        self.rules.save(&self.dir)?;
+        self.apply_rule_change(app, std::slice::from_ref(&rule)).await?;
+        Ok(rule)
+    }
+
+    pub async fn toggle_custom_rule(&mut self, app: &AppHandle, id: Uuid) -> Result<Vec<CustomRule>, AppNotice> {
+        let Some(rule) = self.rules.toggle_enabled(id) else {
+            return Ok(self.custom_rules());
+        };
+        self.rules.save(&self.dir)?;
+        self.apply_rule_change(app, std::slice::from_ref(&rule)).await?;
+        Ok(self.custom_rules())
+    }
+
+    pub async fn update_custom_rule_action(
+        &mut self,
+        app: &AppHandle,
+        id: Uuid,
+        action: CustomRuleAction,
+    ) -> Result<Vec<CustomRule>, AppNotice> {
+        let Some(rule) = self.rules.update_action(id, action) else {
+            return Ok(self.custom_rules());
+        };
+        self.rules.save(&self.dir)?;
+        self.apply_rule_change(app, std::slice::from_ref(&rule)).await?;
+        Ok(self.custom_rules())
+    }
+
+    pub async fn delete_custom_rule(&mut self, app: &AppHandle, id: Uuid) -> Result<Vec<CustomRule>, AppNotice> {
+        let Some(removed) = self.rules.delete(id) else {
+            return Ok(self.custom_rules());
+        };
+        self.rules.save(&self.dir)?;
+        let affected = if removed.is_enabled { vec![removed] } else { Vec::new() };
+        self.apply_rule_change(app, &affected).await?;
+        Ok(self.custom_rules())
+    }
+
+    pub async fn clear_custom_rules(&mut self, app: &AppHandle) -> Result<Vec<CustomRule>, AppNotice> {
+        let previous = self.rules.clear_all();
+        if previous.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.rules.save(&self.dir)?;
+        let affected: Vec<CustomRule> = previous.into_iter().filter(|r| r.is_enabled).collect();
+        self.apply_rule_change(app, &affected).await?;
+        Ok(Vec::new())
+    }
+
     pub fn focus_due(&mut self)->bool{
         if self.last_focus.is_some_and(|t|t.elapsed()<Duration::from_secs(15)){return false}
         self.last_focus=Some(Instant::now());true

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 pub mod diag;
 pub mod region;
+pub mod rules;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -53,6 +54,8 @@ pub enum AppNotice {
         url: String,
     },
     InvalidConfigYAML,
+    CustomRuleEmpty,
+    CustomRuleInvalid,
     ProxySelectionFailed,
     UpdateFailed,
     UpdatePackageUnavailable,
@@ -149,5 +152,8 @@ impl AppPaths {
     }
     pub fn tun_dns_snapshot(&self) -> PathBuf {
         self.data.join("tun_dns_snapshot.json")
+    }
+    pub fn custom_rules(&self) -> PathBuf {
+        self.data.join("custom_rules.json")
     }
 }

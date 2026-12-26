@@ -52,6 +52,15 @@ impl Kernel{
             Self::Helper=>Helper::call(Request::Proxies).await,
         }
     }
+    pub async fn connections(&self)->Result<Value,AppNotice>{
+        match self{
+            Self::User(endpoint)=>{
+                let data=MihomoClient{endpoint:endpoint.clone()}.request(Method::GET,"/connections",Default::default()).await?;
+                serde_json::from_slice(&data).map_err(|e|{diag_error!("kernel","decode /connections failed: {e}");AppNotice::KernelNotReady})
+            }
+            Self::Helper=>Helper::call(Request::Connections).await,
+        }
+    }
     pub async fn close(&self,id:Option<Uuid>)->Result<(),AppNotice>{
         match self{
             Self::User(endpoint)=>{
@@ -67,20 +76,20 @@ impl Kernel{
             Self::User(_)=>Err(AppNotice::TunHelperRequired),
         }
     }
-    pub async fn reload(&self,profile:&str,prefs:&Preferences,dir:&std::path::Path)->Result<(),AppNotice>{
+    pub async fn reload(&self,profile:&str,prefs:&Preferences,custom_rules:&[aurelix_shared::rules::CustomRule],dir:&std::path::Path)->Result<(),AppNotice>{
         match self{
             Self::User(endpoint)=>{
-                let addr=platform::write_config(profile,prefs,dir)?;
+                let addr=platform::write_config(profile,prefs,custom_rules,dir)?;
                 if &addr!=endpoint{return Err(AppNotice::KernelNotReady)}
                 let config=dir.join("runtime.yaml");
                 MihomoClient{endpoint:endpoint.clone()}.reload(config.to_str().ok_or(AppNotice::InvalidConfigYAML)?).await
             }
-            Self::Helper=>Helper::call(Request::Reload(options(profile,prefs,prefs.preferred_tun))).await.map(|_|()),
+            Self::Helper=>Helper::call(Request::Reload(options(profile,prefs,prefs.preferred_tun,custom_rules))).await.map(|_|()),
         }
     }
 }
-pub fn options(profile:&str,prefs:&Preferences,tun:bool)->StartOptions{
-    StartOptions{profile:profile.to_owned(),port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:prefs.log_level.clone(),tun}
+pub fn options(profile:&str,prefs:&Preferences,tun:bool,custom_rules:&[aurelix_shared::rules::CustomRule])->StartOptions{
+    StartOptions{profile:profile.to_owned(),port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:prefs.log_level.clone(),tun,custom_rules:custom_rules.to_vec()}
 }
 
 #[derive(Clone,Copy)]

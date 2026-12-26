@@ -102,7 +102,7 @@ fn proxy_error(action:&str,e:io::Error)->AppNotice{
     diag_error!("proxy","system proxy {action} failed: {e}");
     AppNotice::SystemProxyFailed{detail:e.raw_os_error().map(|n|n.to_string()).unwrap_or_default()}
 }
-pub fn write_config(profile:&str,prefs:&Preferences,directory:&Path)->Result<PathBuf,AppNotice>{
+pub fn write_config(profile:&str,prefs:&Preferences,custom_rules:&[aurelix_shared::rules::CustomRule],directory:&Path)->Result<PathBuf,AppNotice>{
     #[cfg(target_os="linux")]
     let (endpoint,controller);
     #[cfg(target_os="linux")]
@@ -113,7 +113,7 @@ pub fn write_config(profile:&str,prefs:&Preferences,directory:&Path)->Result<Pat
     let pipe=mihomo_core::windows_identity::controller_pipe().map_err(|e|{diag_error!("platform","windows controller pipe setup failed: {e}");AppNotice::KernelUnavailable})?;
     #[cfg(windows)]
     let (endpoint,controller)=(PathBuf::from(&pipe),LocalController::Pipe(&pipe));
-    let builder=MihomoConfigBuilder{port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:&prefs.log_level,controller,tun:false};
+    let builder=MihomoConfigBuilder{port:prefs.port,allow_lan:prefs.allow_lan,mode:prefs.mode,log_level:&prefs.log_level,controller,tun:false,custom_rules};
     let yaml=builder.build(profile).map_err(|e|{diag_error!("platform","failed to build runtime.yaml: {e:?}");e})?;
     let persist=||->io::Result<()>{
         let mut tmp=NamedTempFile::new_in(directory)?;

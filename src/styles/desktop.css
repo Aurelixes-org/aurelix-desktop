@@ -1312,3 +1312,251 @@ aside[role="alert"].info {
     transform: rotate(360deg);
   }
 }
+
+/* Quick Rules & Floating Menu */
+.rules-add-panel {
+  gap: 12px;
+}
+
+.rules-add-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rules-add-head p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.rules-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rules-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rules-target-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.rules-match-select {
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.rules-action-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rules-preview {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
+.rules-submit-btn {
+  margin-left: auto;
+}
+
+.rules-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.rules-search {
+  max-width: 320px;
+  flex: 1;
+}
+
+.rules-count {
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
+.rules-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+}
+
+.rule-row.disabled {
+  opacity: 0.6;
+}
+
+.rule-toggle {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+
+.rule-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule-main strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.rule-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+
+.rule-action-pill.green {
+  background: var(--order-status-success-background);
+  border-color: rgba(43, 217, 156, 0.3);
+  color: var(--order-status-success-foreground);
+}
+
+.rule-action-pill.accent {
+  background: rgba(194, 239, 116, 0.12);
+  border-color: rgba(194, 239, 116, 0.35);
+  color: var(--color-accent);
+}
+
+:root[data-theme="light"] .rule-action-pill.accent {
+  color: #3f6212;
+  background: rgba(194, 239, 116, 0.35);
+}
+
+.rule-action-pill.danger {
+  background: var(--order-status-danger-background);
+  border-color: rgba(255, 133, 141, 0.35);
+  color: var(--order-status-danger-foreground);
+}
+
+.rule-action-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+  display: inline-block;
+}
+
+.conn-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.quick-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 196px;
+  max-width: 260px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-menu-title {
+  padding: 4px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.quick-menu-sep {
+  height: 1px;
+  background: var(--color-rule);
+  margin: 4px 2px;
+}
+
+.quick-menu-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 12px;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.quick-menu-item:hover {
+  background: var(--color-paper-3);
+}
+
+.quick-menu-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.quick-menu-dot.green {
+  background: var(--order-status-success-foreground);
+}
+
+.quick-menu-dot.accent {
+  background: var(--color-accent);
+}
+
+:root[data-theme="light"] .quick-menu-dot.accent {
+  background: #3f6212;
+}
+
+.quick-menu-dot.danger {
+  background: var(--order-status-danger-foreground);
+}

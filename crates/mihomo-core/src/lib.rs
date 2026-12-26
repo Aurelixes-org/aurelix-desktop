@@ -1,4 +1,4 @@
-use aurelix_shared::{AppNotice, ProxyMode};
+use aurelix_shared::{rules::CustomRule, AppNotice, ProxyMode};
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 
@@ -9,6 +9,7 @@ pub struct MihomoConfigBuilder<'a> {
     pub log_level: &'a str,
     pub controller: LocalController<'a>,
     pub tun: bool,
+    pub custom_rules: &'a [CustomRule],
 }
 pub enum LocalController<'a> {
     #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -90,8 +91,73 @@ impl MihomoConfigBuilder<'_> {
                     .or_insert(Value::Bool(false));
             }
         }
+        let enabled_rules: Vec<&CustomRule> =
+            self.custom_rules.iter().filter(|r| r.is_enabled).collect();
+        if !enabled_rules.is_empty() {
+            let proxy_target = resolve_primary_proxy_group(&map);
+            let mut merged: Vec<Value> = enabled_rules
+                .into_iter()
+                .map(|rule| Value::String(rule.render_mihomo_rule(&proxy_target)))
+                .collect();
+            if let Some(existing) = map.get("rules").and_then(Value::as_sequence) {
+                merged.extend(existing.iter().cloned());
+            }
+            map.insert("rules".into(), Value::Sequence(merged));
+        }
         serde_yaml::to_string(&map).map_err(|_| AppNotice::InvalidConfigYAML)
     }
+}
+
+pub fn resolve_primary_proxy_group(map: &Mapping) -> String {
+    if let Some(groups) = map.get("proxy-groups").and_then(Value::as_sequence) {
+        let mut first_select: Option<&str> = None;
+        let mut first_non_global: Option<&str> = None;
+        for group in groups {
+            let Some(name) = group.get("name").and_then(Value::as_str).map(str::trim) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            if name.eq_ignore_ascii_case("proxy") {
+                return name.to_owned();
+            }
+            if first_select.is_none()
+                && group
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("select"))
+            {
+                first_select = Some(name);
+            }
+            if first_non_global.is_none() && !name.eq_ignore_ascii_case("GLOBAL") {
+                first_non_global = Some(name);
+            }
+        }
+        if let Some(name) = first_select.or(first_non_global) {
+            return name.to_owned();
+        }
+    }
+
+    if let Some(rules) = map.get("rules").and_then(Value::as_sequence) {
+        for rule in rules {
+            let Some(raw) = rule.as_str() else { continue };
+            let Some((kind, rest)) = raw.split_once(',') else {
+                continue;
+            };
+            if kind.trim().eq_ignore_ascii_case("MATCH") {
+                let target = rest.split(',').next().unwrap_or("").trim();
+                if !target.is_empty()
+                    && !target.eq_ignore_ascii_case("DIRECT")
+                    && !target.eq_ignore_ascii_case("REJECT")
+                {
+                    return target.to_owned();
+                }
+            }
+        }
+    }
+
+    "PROXY".to_owned()
 }
 #[derive(Deserialize, Serialize)]
 pub struct Node {
@@ -173,6 +239,7 @@ mod tests {
             log_level: "info",
             controller: LocalController::Pipe(r"\\.\pipe\test"),
             tun: true,
+            custom_rules: &[],
         };
         let yaml = builder
             .build("external-controller: 0.0.0.0:9090\nsecret: topsecret\nport: 7891\nsocks-port: 7892")
@@ -195,6 +262,7 @@ mod tests {
             log_level: "info",
             controller: LocalController::Pipe(r"\\.\pipe\test"),
             tun: false,
+            custom_rules: &[],
         };
         let disabled_yaml = disabled_tun_builder.build("proxies: []").unwrap();
         let disabled_cfg: Value = serde_yaml::from_str(&disabled_yaml).unwrap();
@@ -229,6 +297,111 @@ mod tests {
         for input in ["", "<html>Error</html>", "[]"] {
             assert!(MihomoYAMLProxyParser::parse(input).is_err());
         }
+    }
+
+    #[test]
+    fn prepends_enabled_custom_rules_and_resolves_primary_group() {
+        use aurelix_shared::rules::{CustomRuleAction, CustomRuleMatchType};
+
+        let source = "\
+proxies:
+  - name: HK-01
+    type: ss
+proxy-groups:
+  - name: Aurelix Select
+    type: select
+    proxies:
+      - HK-01
+rules:
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - MATCH,Aurelix Select
+";
+        let mut disabled = CustomRule::new(
+            CustomRuleMatchType::DomainSuffix,
+            "disabled.test",
+            CustomRuleAction::Direct,
+        );
+        disabled.is_enabled = false;
+        let rules = vec![
+            CustomRule::new(
+                CustomRuleMatchType::DomainSuffix,
+                "example.com",
+                CustomRuleAction::Proxy,
+            ),
+            CustomRule::new(
+                CustomRuleMatchType::IpCidr,
+                "1.2.3.4/32",
+                CustomRuleAction::Direct,
+            ),
+            CustomRule::new(
+                CustomRuleMatchType::Domain,
+                "ads.example.net",
+                CustomRuleAction::Reject,
+            ),
+            disabled,
+        ];
+        let builder = MihomoConfigBuilder {
+            port: 7890,
+            allow_lan: false,
+            mode: ProxyMode::Rule,
+            log_level: "info",
+            controller: LocalController::Pipe(r"\\.\pipe\test"),
+            tun: false,
+            custom_rules: &rules,
+        };
+        let yaml = builder.build(source).unwrap();
+        let parsed: Value = serde_yaml::from_str(&yaml).unwrap();
+        let out_rules: Vec<&str> = parsed["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            out_rules,
+            vec![
+                "DOMAIN-SUFFIX,example.com,Aurelix Select",
+                "IP-CIDR,1.2.3.4/32,DIRECT,no-resolve",
+                "DOMAIN,ads.example.net,REJECT",
+                "DOMAIN-SUFFIX,cn,DIRECT",
+                "MATCH,Aurelix Select",
+            ]
+        );
+    }
+
+    #[test]
+    fn custom_rules_handle_missing_empty_and_flow_rules_sections() {
+        use aurelix_shared::rules::{CustomRuleAction, CustomRuleMatchType};
+
+        let rule = vec![CustomRule::new(
+            CustomRuleMatchType::DomainSuffix,
+            "openai.com",
+            CustomRuleAction::Proxy,
+        )];
+        let builder = MihomoConfigBuilder {
+            port: 7890,
+            allow_lan: false,
+            mode: ProxyMode::Rule,
+            log_level: "info",
+            controller: LocalController::Pipe(r"\\.\pipe\test"),
+            tun: false,
+            custom_rules: &rule,
+        };
+
+        // Missing rules section, resolves Proxy group
+        let missing = "proxies: []\nproxy-groups: [{name: Proxy, type: select, proxies: [DIRECT]}]\n";
+        let cfg: Value = serde_yaml::from_str(&builder.build(missing).unwrap()).unwrap();
+        assert_eq!(cfg["rules"][0], "DOMAIN-SUFFIX,openai.com,Proxy");
+
+        // Empty rules: [], falls back to PROXY
+        let empty = "proxies: []\nrules: []\n";
+        let cfg: Value = serde_yaml::from_str(&builder.build(empty).unwrap()).unwrap();
+        assert_eq!(cfg["rules"][0], "DOMAIN-SUFFIX,openai.com,PROXY");
+
+        // Flow rules list with MATCH target fallback
+        let flow = "proxies: []\nrules: [\"DOMAIN-SUFFIX,cn,DIRECT\", \"MATCH,AutoGroup\"]\n";
+        let cfg: Value = serde_yaml::from_str(&builder.build(flow).unwrap()).unwrap();
+        assert_eq!(cfg["rules"][0], "DOMAIN-SUFFIX,openai.com,AutoGroup");
     }
 }
 pub mod client;

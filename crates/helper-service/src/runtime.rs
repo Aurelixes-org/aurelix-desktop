@@ -72,6 +72,9 @@ impl Runtime{
         Ok(())
     }
     fn build(&self,options:&StartOptions)->Result<Vec<u8>,AppNotice>{
+        if options.custom_rules.len()>2048 || options.custom_rules.iter().any(|r|!aurelix_shared::rules::validate_rule(r)){
+            return Err(AppNotice::CustomRuleInvalid);
+        }
         let profile=profile::render(options)?;
         #[cfg(target_os="linux")]
         let socket=mihomo_core::unix_controller::UnixController::helper().map_err(io_notice)?;
@@ -79,7 +82,7 @@ impl Runtime{
         let controller=LocalController::Unix(&socket);
         #[cfg(windows)]
         let controller=LocalController::Pipe(self.client.endpoint.to_str().ok_or(AppNotice::KernelUnavailable)?);
-        let builder=MihomoConfigBuilder{port:options.port,allow_lan:options.allow_lan,mode:options.mode,log_level:&options.log_level,tun:options.tun,controller};
+        let builder=MihomoConfigBuilder{port:options.port,allow_lan:options.allow_lan,mode:options.mode,log_level:&options.log_level,tun:options.tun,controller,custom_rules:&options.custom_rules};
         let built=builder.build(&profile)?;
         let mut config:Value=serde_yaml::from_str(&built).map_err(|_|AppNotice::InvalidConfigYAML)?;
         config["tun"]["device"]=json!(platform::TUN_DEVICE);
@@ -252,6 +255,7 @@ impl Runtime{
                 let (method,path,body)=match req{
                     Request::Version=>(http::Method::GET,"/version".to_owned(),Vec::new()),
                     Request::Proxies=>(http::Method::GET,"/proxies".to_owned(),Vec::new()),
+                    Request::Connections=>(http::Method::GET,"/connections".to_owned(),Vec::new()),
                     Request::Select{group,node} if !group.is_empty() && !node.is_empty() && group.len()<=2048 && node.len()<=2048 && !matches!(group.as_str(),"."|"..")=>
                         (http::Method::PUT,format!("/proxies/{}",percent_encoding::utf8_percent_encode(&group,percent_encoding::NON_ALPHANUMERIC)),json!({"name":node}).to_string().into_bytes()),
                     Request::CloseConnections{id}=>(http::Method::DELETE,id.map_or_else(||"/connections".to_owned(),|id|format!("/connections/{id}")),Vec::new()),

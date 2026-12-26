@@ -251,6 +251,73 @@ pub async fn close_all_connections(
 }
 
 #[tauri::command]
+pub async fn custom_rules(
+    controller: State<'_, AppController>,
+) -> Result<Vec<aurelix_shared::rules::CustomRule>, AppNotice> {
+    let runtime = controller.runtime.lock().await;
+    Ok(runtime.custom_rules())
+}
+
+#[tauri::command]
+pub async fn add_custom_rule(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    raw_input: String,
+    preferred_match_type: Option<aurelix_shared::rules::CustomRuleMatchType>,
+    action: aurelix_shared::rules::CustomRuleAction,
+) -> Result<aurelix_shared::rules::CustomRule, AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime
+        .add_custom_rule(&app, raw_input, preferred_match_type, action)
+        .await
+}
+
+#[tauri::command]
+pub async fn toggle_custom_rule(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    id: Uuid,
+) -> Result<Vec<aurelix_shared::rules::CustomRule>, AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.toggle_custom_rule(&app, id).await
+}
+
+#[tauri::command]
+pub async fn update_custom_rule_action(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    id: Uuid,
+    action: aurelix_shared::rules::CustomRuleAction,
+) -> Result<Vec<aurelix_shared::rules::CustomRule>, AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.update_custom_rule_action(&app, id, action).await
+}
+
+#[tauri::command]
+pub async fn delete_custom_rule(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+    id: Uuid,
+) -> Result<Vec<aurelix_shared::rules::CustomRule>, AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.delete_custom_rule(&app, id).await
+}
+
+#[tauri::command]
+pub async fn clear_custom_rules(
+    app: AppHandle,
+    controller: State<'_, AppController>,
+) -> Result<Vec<aurelix_shared::rules::CustomRule>, AppNotice> {
+    controller.available()?;
+    let mut runtime = controller.runtime.lock().await;
+    runtime.clear_custom_rules(&app).await
+}
+
+#[tauri::command]
 pub async fn helper_install(
     app: AppHandle,
     controller: State<'_, AppController>,

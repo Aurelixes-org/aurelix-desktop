@@ -119,6 +119,24 @@ export interface Log {
   payload: string;
 }
 
+export type CustomRuleMatchType =
+  | 'DOMAIN-SUFFIX'
+  | 'DOMAIN'
+  | 'DOMAIN-KEYWORD'
+  | 'IP-CIDR'
+  | 'IP-CIDR6';
+
+export type CustomRuleAction = 'DIRECT' | 'PROXY' | 'REJECT';
+
+export interface CustomRule {
+  id: string;
+  matchType: CustomRuleMatchType;
+  value: string;
+  action: CustomRuleAction;
+  isEnabled: boolean;
+  createdAt: string;
+}
+
 export interface UpdateInfo {
   available: boolean;
   version: string | null;
@@ -189,6 +207,10 @@ export const useConnections = create<Connections>(() => ({
 
 export const useLogs = create<{ entries: Log[] }>(() => ({
   entries: [],
+}));
+
+export const useRules = create<{ rules: CustomRule[] }>(() => ({
+  rules: [],
 }));
 
 let logIndex = 0;
@@ -465,6 +487,46 @@ export async function preferences(changes: PreferenceChanges) {
   await command('set_preferences', { changes });
 }
 
+export async function loadRules() {
+  const rules = await command<CustomRule[]>('custom_rules');
+  useRules.setState({ rules });
+  return rules;
+}
+
+export async function addCustomRule(
+  rawInput: string,
+  preferredMatchType: CustomRuleMatchType | null,
+  action: CustomRuleAction
+): Promise<CustomRule> {
+  const rule = await command<CustomRule>('add_custom_rule', {
+    rawInput,
+    preferredMatchType,
+    action,
+  });
+  await loadRules().catch(() => {});
+  return rule;
+}
+
+export async function toggleCustomRule(id: string) {
+  const rules = await command<CustomRule[]>('toggle_custom_rule', { id });
+  useRules.setState({ rules });
+}
+
+export async function updateCustomRuleAction(id: string, action: CustomRuleAction) {
+  const rules = await command<CustomRule[]>('update_custom_rule_action', { id, action });
+  useRules.setState({ rules });
+}
+
+export async function deleteCustomRule(id: string) {
+  const rules = await command<CustomRule[]>('delete_custom_rule', { id });
+  useRules.setState({ rules });
+}
+
+export async function clearCustomRules() {
+  const rules = await command<CustomRule[]>('clear_custom_rules');
+  useRules.setState({ rules });
+}
+
 export async function ping(node: string) {
   if (useProxies.getState().pings[node] === 'pending') return;
   const epoch = generation;
@@ -580,6 +642,9 @@ export function startDesktopListeners() {
   });
 
   register<ProxySelection>('proxy-selected', applyProxySelection);
+  register<CustomRule[]>('rules-updated', (rules) => {
+    useRules.setState({ rules });
+  });
   register<AppNotice>('notice', report);
   register<AppNotice>('session-ended', report);
 
