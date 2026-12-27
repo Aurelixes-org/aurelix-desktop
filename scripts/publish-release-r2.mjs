@@ -136,6 +136,10 @@ export function buildLatestManifest({
     const entry = {
       signature: sig,
       url: `${base}/${cleanPrefix}/v${cleanVersion}/${encodeRfc3986(file.name)}`,
+      ...(file.sha256 ? { sha256: file.sha256 } : {}),
+      ...(Number.isSafeInteger(file.size) && file.size > 0
+        ? { size: file.size }
+        : {}),
     };
     const isMsi = file.name.toLowerCase().endsWith(".msi");
     if (platform.startsWith("windows-")) {
@@ -156,7 +160,14 @@ export function buildLatestManifest({
 function validateReleasePlatforms(manifest) {
   for (const arch of ["x86_64", "aarch64"]) {
     for (const target of [`linux-${arch}`, `linux-${arch}-deb`, `linux-${arch}-rpm`, `windows-${arch}-nsis`, `windows-${arch}-msi`]) {
-      if (!manifest.platforms[target]) throw new Error(`Missing signed updater package for ${target}`);
+      const entry = manifest.platforms[target];
+      if (!entry) throw new Error(`Missing signed updater package for ${target}`);
+      if (typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
+        throw new Error(`Missing or invalid sha256 for ${target}`);
+      }
+      if (!Number.isSafeInteger(entry.size) || entry.size <= 0) {
+        throw new Error(`Missing or invalid size for ${target}`);
+      }
     }
   }
 }
@@ -299,12 +310,14 @@ function collectFiles(dir) {
         ? ".AppImage"
         : path.extname(entry.name);
       if (UPLOAD_EXTENSIONS.has(ext)) {
+        const isSig = entry.name.endsWith(".sig");
+        const data = fs.readFileSync(full);
         out.push({
           name: entry.name,
           fullPath: full,
-          signature: entry.name.endsWith(".sig")
-            ? fs.readFileSync(full, "utf8")
-            : "",
+          signature: isSig ? data.toString("utf8") : "",
+          sha256: isSig ? "" : sha256Hex(data),
+          size: isSig ? 0 : data.length,
         });
       }
     }
@@ -342,6 +355,11 @@ function runSelfTest() {
   assert.equal(keysToDelete.length, 10);
   assert.ok(!keysToDelete.includes("desktop/latest.json"));
 
+  const sampleHash = (name) => sha256Hex(Buffer.from(name, "utf8"));
+  const mkArtifact = (name, sig, size = 1024) => [
+    { name, signature: "", sha256: sampleHash(name), size },
+    { name: `${name}.sig`, signature: sig, sha256: "", size: 0 },
+  ];
   const manifest = buildLatestManifest({
     version: "v0.2.0",
     notes: "Release notes",
@@ -349,18 +367,18 @@ function runSelfTest() {
     publicBaseUrl: "https://releases.aurelixes.com",
     prefix: "desktop",
     files: [
-      { name: "Aurelix_0.2.0_amd64.AppImage", signature: "" },
-      { name: "Aurelix_0.2.0_amd64.AppImage.sig", signature: "SIG_LINUX_X64\n" },
-      { name: "Aurelix_0.2.0_aarch64.AppImage", signature: "" },
-      { name: "Aurelix_0.2.0_aarch64.AppImage.sig", signature: "SIG_LINUX_ARM64" },
-      ...["Aurelix_0.2.0_amd64.deb", "Aurelix_0.2.0_arm64.deb", "Aurelix-0.2.0-1.x86_64.rpm", "Aurelix-0.2.0-1.aarch64.rpm", "Aurelix_0.2.0_x64_en-US.msi", "Aurelix_0.2.0_arm64_en-US.msi"].flatMap(name => [
-        { name, signature: "" },
-        { name: `${name}.sig`, signature: `SIG_${name}` },
-      ]),
-      { name: "Aurelix_0.2.0_x64-setup.exe", signature: "" },
-      { name: "Aurelix_0.2.0_x64-setup.exe.sig", signature: "SIG_WIN_X64" },
-      { name: "Aurelix_0.2.0_arm64-setup.exe", signature: "" },
-      { name: "Aurelix_0.2.0_arm64-setup.exe.sig", signature: "SIG_WIN_ARM64" },
+      ...mkArtifact("Aurelix_0.2.0_amd64.AppImage", "SIG_LINUX_X64\n", 42000000),
+      ...mkArtifact("Aurelix_0.2.0_aarch64.AppImage", "SIG_LINUX_ARM64", 41000000),
+      ...[
+        "Aurelix_0.2.0_amd64.deb",
+        "Aurelix_0.2.0_arm64.deb",
+        "Aurelix-0.2.0-1.x86_64.rpm",
+        "Aurelix-0.2.0-1.aarch64.rpm",
+        "Aurelix_0.2.0_x64_en-US.msi",
+        "Aurelix_0.2.0_arm64_en-US.msi",
+      ].flatMap((name) => mkArtifact(name, `SIG_${name}`, 25000000)),
+      ...mkArtifact("Aurelix_0.2.0_x64-setup.exe", "SIG_WIN_X64", 31000000),
+      ...mkArtifact("Aurelix_0.2.0_arm64-setup.exe", "SIG_WIN_ARM64", 30000000),
     ],
   });
   assert.equal(manifest.version, "0.2.0");
@@ -368,14 +386,24 @@ function runSelfTest() {
     manifest.platforms["linux-x86_64"].url,
     "https://releases.aurelixes.com/desktop/v0.2.0/Aurelix_0.2.0_amd64.AppImage",
   );
+  assert.equal(manifest.platforms["linux-x86_64"].sha256, sampleHash("Aurelix_0.2.0_amd64.AppImage"));
+  assert.equal(manifest.platforms["linux-x86_64"].size, 42000000);
   assert.equal(manifest.platforms["linux-aarch64"].signature, "SIG_LINUX_ARM64");
   assert.equal(manifest.platforms["windows-x86_64"].signature, "SIG_WIN_X64");
+  assert.equal(manifest.platforms["windows-x86_64"].sha256, sampleHash("Aurelix_0.2.0_x64-setup.exe"));
+  assert.equal(manifest.platforms["windows-x86_64"].size, 31000000);
   assert.equal(manifest.platforms["windows-aarch64"].signature, "SIG_WIN_ARM64");
   assert.equal(manifest.platforms["linux-x86_64-deb"].signature, "SIG_Aurelix_0.2.0_amd64.deb");
   assert.match(manifest.platforms["linux-aarch64-rpm"].url, /Aurelix-0\.2\.0-1\.aarch64\.rpm$/);
   assert.match(manifest.platforms["windows-x86_64-msi"].url, /Aurelix_0\.2\.0_x64_en-US\.msi$/);
   assert.equal(manifest.platforms["windows-x86_64-nsis"].signature, "SIG_WIN_X64");
   validateReleasePlatforms(manifest);
+  const badSizeManifest = structuredClone(manifest);
+  delete badSizeManifest.platforms["windows-x86_64-nsis"].size;
+  assert.throws(() => validateReleasePlatforms(badSizeManifest), /Missing or invalid size for windows-x86_64-nsis/);
+  const badHashManifest = structuredClone(manifest);
+  badHashManifest.platforms["windows-x86_64-msi"].sha256 = "not-a-hash";
+  assert.throws(() => validateReleasePlatforms(badHashManifest), /Missing or invalid sha256 for windows-x86_64-msi/);
   delete manifest.platforms["linux-aarch64-deb"];
   assert.throws(() => validateReleasePlatforms(manifest), /Missing signed updater package for linux-aarch64-deb/);
   console.log("[publish-release-r2] Self-test passed.");
