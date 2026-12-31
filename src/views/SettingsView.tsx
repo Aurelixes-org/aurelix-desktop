@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { Check, Copy, LogOut, RefreshCw } from 'lucide-react';
 import { Page, Panel, Segment, Spinner, Toggle, useAction } from '../components/common';
-import { fmt, useCopy } from '../i18n/format';
+import { displayVersion, fmt, useCopy } from '../i18n/format';
 import {
   clearSession,
   command,
@@ -344,7 +344,7 @@ export function SettingsView() {
             <strong className="mono">
               {fmt(
                 t.settingsVersionFormat,
-                `v${device?.appVersion ?? '0.1.0'}`
+                `v${displayVersion(device?.appVersion, '0.1.0')}`
               )}
             </strong>
           </div>

@@ -11,6 +11,16 @@ export function fmt(template: string, ...values: (string | number)[]) {
   return template.replace(/%[@d]/g, () => String(values[i++] ?? ''));
 }
 
+export function displayVersion(version: string | null | undefined, fallback = '') {
+  const raw = (version ?? '').trim() || fallback;
+  if (!raw) return '';
+  return raw
+    .replace(/^v/i, '')
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .replace(/\+.*$/, '')
+    .trim();
+}
+
 export function bytes(value: string | number | bigint | null | undefined, locale: Locale) {
   const n = Math.max(0, Number(value ?? 0));
   const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;

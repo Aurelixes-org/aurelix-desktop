@@ -78,6 +78,10 @@ pub struct DeviceList {
     pub devices: Vec<Device>,
 }
 
+pub fn current_unbind_target(devices: &[Device], id: Uuid) -> Option<&Device> {
+    devices.iter().find(|d| d.id == id && d.is_current)
+}
+
 pub fn is_connection_policy_rejection(notice: &AppNotice) -> bool {
     matches!(
         notice,
@@ -578,5 +582,34 @@ mod tests {
             account.eligible(Some(exhausted_id), now, true).err(),
             Some(AppNotice::AutoDisconnectedAccountDisabled)
         );
+    }
+
+    #[test]
+    fn current_unbind_target_allows_only_current_device() {
+        let current_id = Uuid::from_u128(1);
+        let other_id = Uuid::from_u128(2);
+        let missing_id = Uuid::from_u128(3);
+        let plan_id = Uuid::from_u128(10);
+        let devices = vec![
+            Device {
+                id: current_id,
+                membership_id: Some(plan_id),
+                hwid: "hwid-current".into(),
+                is_current: true,
+            },
+            Device {
+                id: other_id,
+                membership_id: Some(plan_id),
+                hwid: "hwid-other".into(),
+                is_current: false,
+            },
+        ];
+
+        assert_eq!(
+            current_unbind_target(&devices, current_id).map(|d| d.id),
+            Some(current_id)
+        );
+        assert!(current_unbind_target(&devices, other_id).is_none());
+        assert!(current_unbind_target(&devices, missing_id).is_none());
     }
 }

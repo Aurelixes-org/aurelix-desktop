@@ -19,7 +19,7 @@ import {
   statusLabel,
   useAction,
 } from '../components/common';
-import { command, loadProxies, preferences, refresh, report, useAccount, useApp, useProxies } from '../stores/desktop';
+import { command, loadProxies, preferences, refresh, report, unbindDevice, useAccount, useApp, useProxies } from '../stores/desktop';
 import {
   computePlanQuotaBreakdown,
   currentMonthTrafficPackDebitedBytes,
@@ -308,15 +308,17 @@ function Devices({ plan }: { plan: Plan }) {
                 {d.isCurrent && <small className="badge green">{t.accountThisDevice}</small>}
                 <p>{fmt(t.settingsLastSeenFormat, date(d.lastSeenAt, locale, true))}</p>
               </div>
-              <button className="danger compact" disabled={action.busy} onClick={() => setTarget(d)}>
-                {t.unbindDevice}
-              </button>
+              {d.isCurrent && (
+                <button className="danger compact" disabled={action.busy} onClick={() => setTarget(d)}>
+                  {t.unbindDevice}
+                </button>
+              )}
             </div>
           )))}
-      {target && (
+      {target?.isCurrent && (
         <Dialog
-          title={target.isCurrent ? t.unbindCurrentConfirmTitle : t.removeDeviceTitle}
-          description={target.isCurrent ? t.unbindCurrentConfirmMessage : target.deviceName}
+          title={t.unbindCurrentConfirmTitle}
+          description={t.unbindCurrentConfirmMessage}
           close={() => setTarget(null)}
         >
           <button onClick={() => setTarget(null)}>{t.cancel}</button>
@@ -324,9 +326,8 @@ function Devices({ plan }: { plan: Plan }) {
             disabled={action.busy}
             className="danger"
             onClick={() => void action.run(async () => {
-              await command('unbind_device', { id: target.id });
-              setTarget(null);
-              await refresh();
+              const unbound = await unbindDevice(target.id);
+              if (unbound) setTarget(null);
             })}
           >
             {t.unbindDevice}

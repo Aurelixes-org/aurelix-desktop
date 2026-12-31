@@ -905,7 +905,13 @@ impl Runtime {
             Err(err) => return Err(self.handle_error(app, err).await),
         };
         let devices:DeviceList=decode(raw_devices)?;
-        if self.state.running && devices.devices.iter().any(|d|d.id==id && d.is_current && d.membership_id.is_some() && d.membership_id==self.state.prefs.active_plan_id){self.stop(app).await?;}
+        let Some(target) = aurelix_service::policy::current_unbind_target(&devices.devices, id) else {
+            diag_warn!("devices", "ignoring unbind request for non-current device {id}");
+            return Ok(());
+        };
+        if self.state.running && target.membership_id.is_some() && target.membership_id==self.state.prefs.active_plan_id {
+            self.stop(app).await?;
+        }
         if let Err(err) = auth.session.unbind_device(id).await {
             return Err(self.handle_error(app, err).await);
         }

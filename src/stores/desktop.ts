@@ -334,6 +334,17 @@ export async function refreshDevices(expectedUserId?: string) {
   useAccount.setState({ devices: devices.devices });
 }
 
+export async function unbindDevice(id: string): Promise<boolean> {
+  const device = useAccount.getState().devices.find((d) => d.id === id);
+  if (!device?.isCurrent) {
+    diagWarn('devices', 'ignoring unbind request for non-current device', id);
+    return false;
+  }
+  await command('unbind_device', { id });
+  await refresh();
+  return true;
+}
+
 export async function refreshTrafficUsage(account: Account) {
   const seq = ++trafficUsageSeq;
   const epoch = generation;

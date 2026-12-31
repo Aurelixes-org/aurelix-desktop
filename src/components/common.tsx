@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Shield, ShieldCheck, X, LoaderCircle } from 'lucide-react';
 import { catalog, notice, type Label } from '../i18n/catalog';
-import { bytes, fmt, useCopy } from '../i18n/format';
+import { bytes, displayVersion, fmt, useCopy } from '../i18n/format';
 import { command, preferences, report, useApp, useTraffic, type Mode, type DesktopState } from '../stores/desktop';
 
 export function BrandMark({ size = 18, badge = false }: { size?: number; badge?: boolean }) {
@@ -259,7 +259,8 @@ export function UpdateDialog() {
   const action = useAction();
   const [installError, setInstallError] = useState<unknown>(null);
   if (!update?.available) return null;
-  const version = update.version ? (update.version.startsWith('v') ? update.version : `v${update.version}`) : '';
+  const cleanVersion = displayVersion(update.version);
+  const version = cleanVersion ? `v${cleanVersion}` : '';
   const description = fmt(t.updateDialogMessageFormat, version);
   const percent = progress && progress.total && progress.total > 0
     ? Math.min(100, Math.floor((progress.downloaded / progress.total) * 100))
