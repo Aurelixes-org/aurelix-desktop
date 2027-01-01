@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, GitBranch, Plus, Search, Trash2, X } from 'lucide-react';
-import { Banner, Dialog, Empty, Page, Panel, Segment, Spinner, useAction } from '../components/common';
+import { Dialog, Empty, Page, Panel, Segment, Spinner, useAction } from '../components/common';
 import { fmt, useCopy } from '../i18n/format';
 import {
   formatRulePreview,
@@ -245,8 +245,6 @@ export function RulesView() {
           : undefined
       }
     >
-      <Banner />
-
       <Panel className="rules-add-panel">
         <div className="rules-add-head">
           <h2 className="section-label">{t.rulesQuickAddTitle}</h2>

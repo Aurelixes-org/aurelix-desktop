@@ -7,7 +7,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub const DEFAULT_BYPASS: &[&str] = &[
+pub const STATIC_BYPASS: &[&str] = &[
     "127.0.0.1",
     "localhost",
     "::1",
@@ -15,9 +15,17 @@ pub const DEFAULT_BYPASS: &[&str] = &[
     "172.16.0.0/12",
     "192.168.0.0/16",
     "*.local",
-    "aurelixes.link",
-    "portal.aurelixes.com",
 ];
+
+pub fn default_bypass() -> Vec<String> {
+    let mut entries: Vec<String> = STATIC_BYPASS.iter().map(|s| (*s).to_owned()).collect();
+    for host in aurelix_shared::endpoints::proxy_bypass_hosts() {
+        if !entries.iter().any(|existing| existing == host) {
+            entries.push(host.clone());
+        }
+    }
+    entries
+}
 
 /// A single independently mutable OS setting. Composite adapters must snapshot
 /// each setting separately so partially applied updates can be recovered.

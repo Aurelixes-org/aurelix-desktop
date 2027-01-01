@@ -14,6 +14,8 @@ import {
   type TrafficUsageEntry,
 } from '../lib/quota';
 
+export const DEFAULT_PROXY_PORT = 7890;
+
 export type Mode = 'rule' | 'global' | 'direct';
 
 export interface DesktopState {

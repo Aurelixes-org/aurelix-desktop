@@ -6,6 +6,7 @@ import { displayVersion, fmt, useCopy } from '../i18n/format';
 import {
   clearSession,
   command,
+  DEFAULT_PROXY_PORT,
   diagWarn,
   preferences,
   report,
@@ -25,7 +26,7 @@ export function SettingsView() {
   const theme = usePreferences((s) => s.theme);
   const setTheme = usePreferences((s) => s.setTheme);
 
-  const [portInput, setPortInput] = useState(String(desktop?.port ?? 7890));
+  const [portInput, setPortInput] = useState(String(desktop?.port ?? DEFAULT_PROXY_PORT));
   const [autostart, setAutostart] = useState(false);
   const [copiedHwid, setCopiedHwid] = useState(false);
   const action = useAction();
@@ -166,7 +167,7 @@ export function SettingsView() {
             <button
               type="button"
               className="compact"
-              disabled={busy || portInput.trim() === String(desktop?.port ?? 7890)}
+              disabled={busy || portInput.trim() === String(desktop?.port ?? DEFAULT_PROXY_PORT)}
               onClick={() => void action.run(applyPort)}
             >
               {t.apply}

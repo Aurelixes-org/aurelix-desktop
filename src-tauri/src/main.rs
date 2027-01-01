@@ -24,7 +24,6 @@ fn main() {
     use aurelix_shared::{diag_error, diag_info, diag_warn};
     use controller::AppController;
     use std::sync::atomic::Ordering;
-    use std::time::Duration;
     use tauri::{Emitter, Manager, RunEvent, WindowEvent};
     use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -116,7 +115,7 @@ fn main() {
             // 30-second active-connection guard heartbeat
             let guard_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_secs(30));
+                let mut ticker = tokio::time::interval(aurelix_shared::defaults::ACTIVE_HEARTBEAT_INTERVAL);
                 ticker.tick().await;
                 loop {
                     ticker.tick().await;
@@ -136,7 +135,7 @@ fn main() {
             // Hourly silent subscription auto-sync with hot-reload
             let sync_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+                let mut ticker = tokio::time::interval(aurelix_shared::defaults::SUBSCRIPTION_SYNC_INTERVAL);
                 ticker.tick().await;
                 loop {
                     ticker.tick().await;
@@ -161,8 +160,8 @@ fn main() {
             // Automatic update check on startup (after 5s delay) and every 24h when auto_updates is enabled
             let update_handle = handle;
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                let mut ticker = tokio::time::interval(Duration::from_secs(86_400));
+                tokio::time::sleep(aurelix_shared::defaults::UPDATE_CHECK_STARTUP_DELAY).await;
+                let mut ticker = tokio::time::interval(aurelix_shared::defaults::UPDATE_CHECK_INTERVAL);
                 loop {
                     ticker.tick().await;
                     let controller = update_handle.state::<AppController>();

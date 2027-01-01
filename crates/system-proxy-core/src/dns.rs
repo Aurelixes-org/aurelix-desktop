@@ -4,7 +4,7 @@ use super::*;
 #[cfg(any(windows, target_os = "linux"))]
 use std::process::Command;
 
-pub const TUN_DNS_IP: &str = "198.18.0.2";
+pub const TUN_DNS_IP: &str = aurelix_shared::defaults::TUN_DNS_IP;
 
 #[cfg(any(windows, target_os = "linux"))]
 fn output(program: &str, args: &[&str]) -> io::Result<String> {
@@ -148,11 +148,11 @@ pub mod linux {
         let use_resolved = output("resolvectl", &["status"]).is_ok();
         let changes = if use_resolved {
             vec![
-                (format!("dns/{tun}"), "198.18.0.2".to_owned()),
+                (format!("dns/{tun}"), TUN_DNS_IP.to_owned()),
                 (format!("domain/{tun}"), "~.".to_owned()),
             ]
         } else {
-            vec![(RESOLV.to_owned(), "nameserver 198.18.0.2\n".to_owned())]
+            vec![(RESOLV.to_owned(), format!("nameserver {TUN_DNS_IP}\n"))]
         };
         transaction::apply_all(&directory.join("tun_dns_snapshot.json"), &Resolver, changes)
     }
@@ -168,9 +168,10 @@ pub mod linux {
         };
         // A launcher crash can leave the virtual link present while its core is still being stopped.
         // Never sweep physical links: the snapshot is the authority for changes to those links.
-        if let Ok(dns_out) = output("resolvectl", &["dns", "aurelix-tun"]) {
-            if parse_stale_resolved_links(&dns_out).iter().any(|link| link == "aurelix-tun") {
-                let _ = output("resolvectl", &["revert", "aurelix-tun"]);
+        let tun_name = aurelix_shared::defaults::TUN_INTERFACE_NAME;
+        if let Ok(dns_out) = output("resolvectl", &["dns", tun_name]) {
+            if parse_stale_resolved_links(&dns_out).iter().any(|link| link == tun_name) {
+                let _ = output("resolvectl", &["revert", tun_name]);
             }
         }
         flush_cache();

@@ -1,0 +1,7 @@
+{
+  "portalBaseUrl": "https://portal.aurelixes.com",
+  "releasesBaseUrl": "https://releases.aurelixes.com",
+  "extraDirectDomains": [
+    "aurelixes.link"
+  ]
+}

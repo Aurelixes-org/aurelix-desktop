@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+pub mod defaults;
 pub mod diag;
+pub mod endpoints;
 pub mod region;
 pub mod rules;
 

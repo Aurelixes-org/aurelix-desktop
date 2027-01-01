@@ -14,10 +14,11 @@
     "reset": "node scripts/reset.mjs",
     "reset:linux": "bash scripts/reset-linux.sh",
     "reset:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reset-windows.ps1",
-    "predev": "node scripts/client-validators.mjs",
-    "prebuild": "node scripts/client-validators.mjs",
-    "pretest": "node scripts/client-validators.mjs",
-    "pretypecheck": "node scripts/client-validators.mjs"
+    "sync:endpoints": "node scripts/sync-endpoints.mjs",
+    "predev": "node scripts/sync-endpoints.mjs && node scripts/client-validators.mjs",
+    "prebuild": "node scripts/sync-endpoints.mjs && node scripts/client-validators.mjs",
+    "pretest": "node scripts/sync-endpoints.mjs && node scripts/client-validators.mjs",
+    "pretypecheck": "node scripts/sync-endpoints.mjs && node scripts/client-validators.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

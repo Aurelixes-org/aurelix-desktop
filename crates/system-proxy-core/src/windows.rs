@@ -69,7 +69,7 @@ impl WindowsSystemProxy {
             ),
             (
                 "ProxyOverride",
-                RegistryValue::Text(DEFAULT_BYPASS.join(";")),
+                RegistryValue::Text(default_bypass().join(";")),
             ),
             ("AutoConfigURL", RegistryValue::Absent),
             ("ProxyEnable", RegistryValue::Number(1)),

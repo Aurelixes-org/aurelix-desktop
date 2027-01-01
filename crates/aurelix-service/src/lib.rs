@@ -6,13 +6,13 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use url::Url;
 
 pub fn base_url() -> &'static str {
-    option_env!("AURELIX_API_BASE_URL").unwrap_or("https://portal.aurelixes.com")
+    aurelix_shared::endpoints::portal_base_url()
 }
-pub const CALLBACK: &str = "aurelix://auth/callback";
+pub const CALLBACK: &str = aurelix_shared::defaults::OAUTH_CALLBACK_URL;
 pub struct PendingAuthorization {
     state: String,
     verifier: String,
@@ -54,14 +54,14 @@ impl PendingAuthorization {
         ))
     }
     pub fn consume(self, callback: &Url) -> Result<(String, String), AppNotice> {
-        if callback.scheme() != "aurelix"
+        if callback.scheme() != aurelix_shared::defaults::DEEP_LINK_SCHEME
             || callback.host_str() != Some("auth")
             || callback.path() != "/callback"
             || callback.fragment().is_some()
             || callback.port().is_some()
             || !callback.username().is_empty()
             || callback.password().is_some()
-            || self.started.elapsed() > Duration::from_secs(600)
+            || self.started.elapsed() > aurelix_shared::defaults::OAUTH_CALLBACK_TTL
         {
             diag_warn!("oauth", "invalid or expired oauth callback URL");
             return Err(AppNotice::OauthSecurityFailed);
@@ -188,7 +188,7 @@ impl LiveAurelixApi {
             http: reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(20))
+                .timeout(aurelix_shared::defaults::API_HTTP_TIMEOUT)
                 .build()
                 .map_err(|e| {
                     diag_error!("api", "failed to build http client: {e}");
@@ -211,7 +211,7 @@ impl LiveAurelixApi {
             .request(method, url)
             .header("X-Client-Version", env!("CARGO_PKG_VERSION"))
             .header("X-Aurelix-Client-Version", env!("CARGO_PKG_VERSION"))
-            .header("X-Contract-Version", "0.1.0")
+            .header("X-Contract-Version", aurelix_shared::defaults::CONTRACT_VERSION)
             .header("X-Aurelix-Platform", std::env::consts::OS)
             .header("X-Aurelix-Arch", std::env::consts::ARCH))
     }

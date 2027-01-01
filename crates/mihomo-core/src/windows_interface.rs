@@ -68,7 +68,7 @@ fn is_excluded_tunnel_or_loopback(alias: &str, description: &str) -> bool {
     let alias_lower = alias.to_ascii_lowercase();
     let desc_lower = description.to_ascii_lowercase();
     const EXCLUDED_SUBSTRINGS: &[&str] = &[
-        "aurelix-tun",
+        aurelix_shared::defaults::TUN_INTERFACE_NAME,
         "wintun",
         "wireguard",
         "tailscale",

@@ -21,11 +21,7 @@ const DNS_CACHE_MAX_ENTRIES: usize = 512;
 const MAX_DOH_RESPONSE_BYTES: usize = 64 * 1024;
 
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-pub const DOH_SERVERS: [Ipv4Addr; 3] = [
-    Ipv4Addr::new(223, 5, 5, 5),
-    Ipv4Addr::new(1, 12, 12, 12),
-    Ipv4Addr::new(1, 1, 1, 1),
-];
+pub const DOH_SERVERS: [Ipv4Addr; 3] = aurelix_shared::defaults::PROBE_DOH_IPS;
 
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 #[allow(deprecated)]

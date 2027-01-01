@@ -51,7 +51,7 @@ pub fn render(options:&StartOptions)->Result<String,AppNotice>{
         if members.is_empty() || members.iter().any(|v|v.as_str().is_none_or(|name|!names.contains(name))){return Err(invalid())}
         let mut value=json!({"name":text(group,"name")?,"type":kind,"proxies":members});
         if kind!="select"{
-            value["url"]="https://connectivitycheck.gstatic.com/generate_204".into();
+            value["url"] = aurelix_shared::defaults::CONNECTIVITY_CHECK_URL.into();
             value["interval"]=300.into();value["tolerance"]=50.into();value["expected-status"]="204".into();
         }
         groups.push(value);
@@ -69,23 +69,27 @@ pub fn render(options:&StartOptions)->Result<String,AppNotice>{
     }
     let mut config=Map::new();config.insert("proxies".into(),nodes.into());config.insert("proxy-groups".into(),groups.into());config.insert("rules".into(),rules.clone().into());
     config.insert("geodata-mode".into(),true.into());
+    let mut fake_ip_filter: Vec<Value> = vec!["+.lan".into(), "+.local".into(), "+.home.arpa".into()];
+    let mut nameserver_policy = Map::new();
+    let direct_doh = json!(aurelix_shared::defaults::DIRECT_DOH_SERVERS);
+    for domain in aurelix_shared::endpoints::direct_dns_wildcards() {
+        fake_ip_filter.push(domain.clone().into());
+        nameserver_policy.insert(domain.clone(), direct_doh.clone());
+    }
+    nameserver_policy.insert("geosite:cn".into(), direct_doh);
     config.insert("dns".into(),json!({
         "enable":true,
         "ipv6":false,
         "enhanced-mode":"fake-ip",
-        "fake-ip-range":"198.18.0.1/16",
-        "fake-ip-filter":["+.lan","+.local","+.home.arpa","+.aurelixes.link","+.aurelixes.com"],
-        "default-nameserver":["223.5.5.5","119.29.29.29"],
-        "proxy-server-nameserver":["223.5.5.5","119.29.29.29"],
-        "direct-nameserver":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query","223.5.5.5","119.29.29.29"],
+        "fake-ip-range":aurelix_shared::defaults::FAKE_IP_RANGE,
+        "fake-ip-filter":fake_ip_filter,
+        "default-nameserver":aurelix_shared::defaults::DEFAULT_NAMESERVERS,
+        "proxy-server-nameserver":aurelix_shared::defaults::DEFAULT_NAMESERVERS,
+        "direct-nameserver":aurelix_shared::defaults::DIRECT_NAMESERVERS,
         "direct-nameserver-follow-policy":false,
-        "nameserver":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"],
-        "nameserver-policy":{
-            "+.aurelixes.link":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"],
-            "+.aurelixes.com":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"],
-            "geosite:cn":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]
-        },
-        "fallback":["https://1.1.1.1/dns-query","https://doh.pub/dns-query"],
+        "nameserver":aurelix_shared::defaults::DIRECT_DOH_SERVERS,
+        "nameserver-policy":nameserver_policy,
+        "fallback":aurelix_shared::defaults::FALLBACK_DOH_SERVERS,
         "fallback-filter":{"geoip":true,"geoip-code":"CN"}
     }));
     serde_yaml::to_string(&config).map_err(|_|invalid())

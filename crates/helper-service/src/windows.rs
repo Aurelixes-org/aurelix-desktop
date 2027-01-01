@@ -45,7 +45,7 @@ use windows_sys::Win32::{
     },
 };
 
-pub const TUN_DEVICE: &str = "aurelix-tun";
+pub const TUN_DEVICE: &str = aurelix_shared::defaults::TUN_INTERFACE_NAME;
 const CONTROLLER_PIPE: &str = r"\\.\pipe\aurelix-core-service";
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {

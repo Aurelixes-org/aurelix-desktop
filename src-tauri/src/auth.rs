@@ -63,9 +63,9 @@ pub fn oauth(app: AppHandle, auth: State<'_, Auth>, provider: String) -> Result<
 #[tauri::command]
 pub fn portal(app: AppHandle, pricing: bool) -> Result<(), AppNotice> {
     let url = if pricing {
-        option_env!("AURELIX_PRICING_URL").unwrap_or("https://portal.aurelixes.com/pricing")
+        aurelix_shared::endpoints::pricing_url()
     } else {
-        option_env!("AURELIX_REGISTER_URL").unwrap_or("https://portal.aurelixes.com/register")
+        aurelix_shared::endpoints::register_url()
     };
     diag_info!("portal", "opening external URL pricing={pricing}");
     #[allow(deprecated)]

@@ -1133,7 +1133,7 @@ impl Runtime {
     }
 
     pub fn focus_due(&mut self)->bool{
-        if self.last_focus.is_some_and(|t|t.elapsed()<Duration::from_secs(15)){return false}
+        if self.last_focus.is_some_and(|t|t.elapsed()<aurelix_shared::defaults::WINDOW_FOCUS_THROTTLE){return false}
         self.last_focus=Some(Instant::now());true
     }
 }

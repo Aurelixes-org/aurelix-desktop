@@ -66,6 +66,9 @@ impl MihomoConfigBuilder<'_> {
             "tun".into(),
             serde_yaml::from_str(&tun).map_err(|_| AppNotice::InvalidConfigYAML)?,
         );
+        let to_yaml_seq = |items: &[&str]| -> Value {
+            Value::Sequence(items.iter().map(|s| Value::String((*s).to_owned())).collect())
+        };
         if self.tun
             && map
                 .get("dns")
@@ -73,20 +76,36 @@ impl MihomoConfigBuilder<'_> {
                 .and_then(Value::as_bool)
                 != Some(true)
         {
-            let dns = "{enable: true, ipv6: false, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, default-nameserver: [223.5.5.5, 119.29.29.29], direct-nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query', '223.5.5.5', '119.29.29.29'], direct-nameserver-follow-policy: false, nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query']}";
-            map.insert(
-                "dns".into(),
-                serde_yaml::from_str(dns).map_err(|_| AppNotice::InvalidConfigYAML)?,
+            let mut dns = Mapping::new();
+            dns.insert("enable".into(), Value::Bool(true));
+            dns.insert("ipv6".into(), Value::Bool(false));
+            dns.insert("enhanced-mode".into(), "fake-ip".into());
+            dns.insert(
+                "fake-ip-range".into(),
+                aurelix_shared::defaults::FAKE_IP_RANGE.into(),
             );
+            dns.insert(
+                "default-nameserver".into(),
+                to_yaml_seq(aurelix_shared::defaults::DEFAULT_NAMESERVERS),
+            );
+            dns.insert(
+                "direct-nameserver".into(),
+                to_yaml_seq(aurelix_shared::defaults::DIRECT_NAMESERVERS),
+            );
+            dns.insert("direct-nameserver-follow-policy".into(), Value::Bool(false));
+            dns.insert(
+                "nameserver".into(),
+                to_yaml_seq(aurelix_shared::defaults::DIRECT_DOH_SERVERS),
+            );
+            map.insert("dns".into(), Value::Mapping(dns));
         } else if let Some(Value::Mapping(dns)) = map.get_mut("dns") {
             if dns.get("enable").and_then(Value::as_bool) == Some(true)
                 && !dns.contains_key("direct-nameserver")
             {
-                let direct: Value = serde_yaml::from_str(
-                    "['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query', '223.5.5.5', '119.29.29.29']",
-                )
-                .map_err(|_| AppNotice::InvalidConfigYAML)?;
-                dns.insert("direct-nameserver".into(), direct);
+                dns.insert(
+                    "direct-nameserver".into(),
+                    to_yaml_seq(aurelix_shared::defaults::DIRECT_NAMESERVERS),
+                );
                 dns.entry("direct-nameserver-follow-policy".into())
                     .or_insert(Value::Bool(false));
             }

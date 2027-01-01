@@ -19,7 +19,18 @@ import {
   statusLabel,
   useAction,
 } from '../components/common';
-import { command, loadProxies, preferences, refresh, report, unbindDevice, useAccount, useApp, useProxies } from '../stores/desktop';
+import {
+  command,
+  DEFAULT_PROXY_PORT,
+  loadProxies,
+  preferences,
+  refresh,
+  report,
+  unbindDevice,
+  useAccount,
+  useApp,
+  useProxies,
+} from '../stores/desktop';
 import {
   computePlanQuotaBreakdown,
   currentMonthTrafficPackDebitedBytes,
@@ -164,7 +175,7 @@ function Hero({ plans }: { plans: Plan[] }) {
         <button
           className="compact"
           onClick={() => void copyAction.run(async () => {
-            const p = s?.port ?? 7890;
+            const p = s?.port ?? DEFAULT_PROXY_PORT;
             const host = '127.0.0.1:' + p;
             const windows = os?.toLowerCase().includes('windows');
             const text = windows

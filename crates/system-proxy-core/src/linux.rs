@@ -196,7 +196,7 @@ impl LinuxSystemProxy {
                     "ignore-hosts",
                     format!(
                         "[{}]",
-                        DEFAULT_BYPASS
+                        default_bypass()
                             .iter()
                             .map(|s| format!("'{s}'"))
                             .collect::<Vec<_>>()
@@ -222,7 +222,7 @@ impl LinuxSystemProxy {
                 fields.push(field(
                     "Proxy Settings",
                     "NoProxyFor",
-                    DEFAULT_BYPASS.join(","),
+                    default_bypass().join(","),
                 ));
                 fields.push(field("Proxy Settings", "ProxyType", "1".into()));
                 fields
