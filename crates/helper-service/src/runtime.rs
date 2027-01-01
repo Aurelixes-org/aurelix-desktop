@@ -225,7 +225,13 @@ impl Runtime{
     async fn handle(&mut self,req:Request,peer:platform::Peer,shared:&Shared)->Result<Value,AppNotice>{
         self.reap()?;
         match req{
-            Request::Ping|Request::Status=>Ok(json!({"running":self.owner.is_some(),"tun":self.tun_enabled,"crashRecovery":true})),
+            Request::Ping|Request::Status=>Ok(json!({
+                "running":self.owner.is_some(),
+                "tun":self.tun_enabled,
+                "crashRecovery":true,
+                "protocolVersion":helper_client::HELPER_PROTOCOL_VERSION,
+                "version":env!("CARGO_PKG_VERSION"),
+            })),
             Request::StopCore|Request::StopLegacyCore=>{
                 if let Some(owner)=&self.owner {
                     if !owner.same_process(&peer) {
@@ -274,8 +280,19 @@ pub fn serve_connection(stream:Stream,peer:platform::Peer,state:Shared,slots:Arc
     tokio::spawn(async move{
         let _permit=permit;
         let mut reader=BufReader::new(stream);
-        let Ok(Ok(frame))=timeout(Duration::from_secs(3),read_frame(&mut reader)).await else{return};
-        let Ok(req)=serde_json::from_slice::<Request>(&frame) else{return};
+        let Ok(Ok(frame))=timeout(Duration::from_secs(10),read_frame(&mut reader)).await else{return};
+        let req = match serde_json::from_slice::<Request>(&frame) {
+            Ok(req) => req,
+            Err(err) => {
+                diag_warn!("helper", "failed to decode request frame: {err}");
+                let _ = timeout(
+                    Duration::from_secs(3),
+                    write_frame(reader.get_mut(), &Response { result: Err(AppNotice::TunHelperUpgradeRequired) }),
+                ).await;
+                let _ = reader.get_mut().shutdown().await;
+                return;
+            }
+        };
         if let Request::Subscribe{feed}=req{
             let (client,mut changed)={let state=state.lock().await;(MihomoClient{endpoint:state.client.endpoint.clone()},state.generation.subscribe())};
             let feed=match feed{Feed::Traffic=>CoreFeed::Traffic,Feed::Connections=>CoreFeed::Connections,Feed::Logs=>CoreFeed::Logs};

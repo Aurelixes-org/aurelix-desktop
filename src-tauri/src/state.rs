@@ -79,6 +79,7 @@ impl Changes {
 pub struct DesktopState{
     #[serde(flatten)] pub prefs: Preferences,
     pub running:bool, pub busy:bool, pub system_proxy:bool,pub tun:bool,pub helper_installed:bool,
+    pub helper_upgrade_required:bool,
     pub active_plan_name:Option<String>, pub recovered_proxy:bool,
 }
 

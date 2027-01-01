@@ -327,7 +327,7 @@ pub async fn helper_install(
     {
         let mut runtime = controller.runtime.lock().await;
         controller.available()?;
-        if !install && runtime.state.tun {
+        if runtime.state.tun {
             runtime.stop(&app).await?;
         }
     }
@@ -338,6 +338,7 @@ pub async fn helper_install(
     }
     let mut runtime = controller.runtime.lock().await;
     runtime.state.helper_installed = install;
+    runtime.state.helper_upgrade_required = false;
     if !install {
         runtime.state.prefs.preferred_tun = false;
         let _ = runtime.state.prefs.save(&runtime.dir);

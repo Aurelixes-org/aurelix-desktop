@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { Check, Copy, LogOut, RefreshCw } from 'lucide-react';
-import { Page, Panel, Segment, Spinner, Toggle, useAction } from '../components/common';
+import { Dialog, Page, Panel, Segment, Spinner, Toggle, useAction } from '../components/common';
 import { displayVersion, fmt, useCopy } from '../i18n/format';
 import {
   clearSession,
@@ -29,6 +29,7 @@ export function SettingsView() {
   const [portInput, setPortInput] = useState(String(desktop?.port ?? DEFAULT_PROXY_PORT));
   const [autostart, setAutostart] = useState(false);
   const [copiedHwid, setCopiedHwid] = useState(false);
+  const [upgradePrompt, setUpgradePrompt] = useState(false);
   const action = useAction();
   const updateAction = useAction();
 
@@ -66,10 +67,22 @@ export function SettingsView() {
 
   async function toggleTun() {
     const enabled = !(desktop?.running ? desktop.tun : desktop?.preferredTun);
+    if (enabled && desktop?.helperUpgradeRequired) {
+      setUpgradePrompt(true);
+      return;
+    }
     if (enabled && !desktop?.helperInstalled) {
       await command('helper_install', { install: true });
     }
-    await preferences({ tun: enabled });
+    try {
+      await preferences({ tun: enabled });
+    } catch (err) {
+      if (enabled && (err as { kind?: string } | null)?.kind === 'tunHelperUpgradeRequired') {
+        setUpgradePrompt(true);
+        return;
+      }
+      throw err;
+    }
   }
 
   async function handleSignOut() {
@@ -247,31 +260,45 @@ export function SettingsView() {
               <strong>{t.settingsHelperDaemonFormat}</strong>
               <span
                 className={
-                  'badge ' + (desktop?.helperInstalled ? 'green' : '')
+                  'badge ' + (
+                    desktop?.helperUpgradeRequired
+                      ? 'warning'
+                      : desktop?.helperInstalled
+                        ? 'green'
+                        : ''
+                  )
                 }
               >
-                {desktop?.helperInstalled
-                  ? t.helperStateEnabled
-                  : t.helperStateNotRegistered}
+                {desktop?.helperUpgradeRequired
+                  ? t.helperStateUpgradeRequired
+                  : desktop?.helperInstalled
+                    ? t.helperStateEnabled
+                    : t.helperStateNotRegistered}
               </span>
             </div>
             <p>{t.settingsHelperDaemonSubtitle}</p>
           </div>
           <button
             type="button"
-            className={desktop?.helperInstalled ? 'danger compact' : 'primary compact'}
+            className={
+              desktop?.helperUpgradeRequired || !desktop?.helperInstalled
+                ? 'primary compact'
+                : 'danger compact'
+            }
             disabled={busy}
             onClick={() =>
               void action.run(() =>
                 command('helper_install', {
-                  install: !desktop?.helperInstalled,
+                  install: Boolean(desktop?.helperUpgradeRequired || !desktop?.helperInstalled),
                 }))}
           >
             {action.busy && <Spinner />}
             <span>
-              {desktop?.helperInstalled
-                ? t.settingsHelperUninstall
-                : t.settingsHelperInstall}
+              {desktop?.helperUpgradeRequired
+                ? t.settingsHelperUpgrade
+                : desktop?.helperInstalled
+                  ? t.settingsHelperUninstall
+                  : t.settingsHelperInstall}
             </span>
           </button>
         </div>
@@ -360,6 +387,26 @@ export function SettingsView() {
           </button>
         </div>
       </Panel>
+      {upgradePrompt && (
+        <Dialog title={t.tunUpgradeTitle} description={t.tunUpgradeMessage} close={() => setUpgradePrompt(false)}>
+          <button type="button" onClick={() => setUpgradePrompt(false)}>
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setUpgradePrompt(false);
+              void action.run(async () => {
+                await command('helper_install', { install: true });
+                await preferences({ tun: true });
+              });
+            }}
+          >
+            {t.tunUpgradeAction}
+          </button>
+        </Dialog>
+      )}
     </Page>
   );
 }

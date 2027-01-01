@@ -306,3 +306,29 @@ test("plan card shows base quota bar, clickable traffic pack breakdown, zero-usa
   assert.ok(depletedCard.querySelector(".pack-remaining.depleted"), "Depleted pack header remaining text must use danger");
   assert.ok(depletedCard.querySelector(".pack-remaining-depleted"), "Depleted pack footer remaining text must use danger");
 });
+
+test("connect prompts one-click network service upgrade dialog when helper is outdated", async () => {
+  const t = await renderOverview([
+    plan("Connectable", { status: "applied", serviceState: "active" }),
+  ], {
+    language: "zh-Hans",
+    activePlanId: "Connectable",
+    groups: [{ name: "Proxy", type: "select", proxies: ["HK-01"] }],
+  });
+
+  connectError = { kind: "tunHelperUpgradeRequired" };
+  await act(async () => button(t.overviewConnect).click());
+
+  const dialog = document.querySelector("dialog");
+  assert.ok(dialog, "Expected upgrade dialog when connect reports tunHelperUpgradeRequired");
+  assert.match(dialog.textContent, new RegExp(t.tunUpgradeTitle));
+  assert.equal(useApp.getState().error, null, "Upgrade dialog should not also emit an error banner");
+
+  connectError = undefined;
+  await act(async () => button(t.tunUpgradeAndConnect, dialog).click());
+  assert.deepEqual(calls.slice(-3), [
+    ["helper_install", { install: true }],
+    ["set_preferences", { changes: { onboarded: true } }],
+    ["connect", { id: "Connectable", tun: true, systemProxy: true }],
+  ]);
+});

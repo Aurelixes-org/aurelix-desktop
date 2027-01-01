@@ -101,6 +101,7 @@ impl AppController {
                 system_proxy: false,
                 tun: false,
                 helper_installed: false,
+                helper_upgrade_required: false,
                 recovered_proxy: false,
                 active_plan_name: None,
             },
@@ -183,7 +184,10 @@ impl Runtime {
         }else{Ok(())};
         // Status reaps dead owners in the current Helper. A running core can have a live owner.
         match Helper::call(Request::Status).await {
-            Ok(_) => self.state.helper_installed = true,
+            Ok(status) => {
+                self.state.helper_installed = true;
+                self.state.helper_upgrade_required = !helper_client::is_compatible_status(&status);
+            }
             Err(error) => diag_info!("recover", "helper status unavailable during startup recovery: {error:?}"),
         }
         restore.map(|_| ()).and(process)
@@ -453,9 +457,13 @@ impl Runtime {
         let (effective_tun, helper_verified) = if next.preferred_tun {
             let helper=Helper::call(Request::Status).await;
             self.state.helper_installed=helper.is_ok();
-            let guarded=helper.as_ref().is_ok_and(|status|status["crashRecovery"].as_bool()==Some(true));
-            if !guarded{
-                if tun==Some(true){return Err(if self.state.helper_installed{AppNotice::TunHelperUpgradeRequired}else{AppNotice::TunHelperRequired})}
+            let compatible=helper.as_ref().is_ok_and(helper_client::is_compatible_status);
+            self.state.helper_upgrade_required=self.state.helper_installed && !compatible;
+            if !compatible{
+                if tun==Some(true) || self.state.helper_upgrade_required{
+                    self.publish(app);
+                    return Err(if self.state.helper_installed{AppNotice::TunHelperUpgradeRequired}else{AppNotice::TunHelperRequired})
+                }
                 diag_warn!("connect","helper unavailable; downgrading connection to system proxy only");
                 (false, false)
             }else{
@@ -565,7 +573,12 @@ impl Runtime {
         if use_helper{
             if !helper_verified {
                 let status=Helper::call(Request::Status).await?;
-                if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
+                if !helper_client::is_compatible_status(&status){
+                    self.state.helper_installed=true;
+                    self.state.helper_upgrade_required=true;
+                    self.publish(app);
+                    return Err(AppNotice::TunHelperUpgradeRequired)
+                }
             }
             diag_info!("kernel","starting helper kernel (tun={}) port={}",prefs.preferred_tun,prefs.port);
             self.owns_helper.store(true, Ordering::Release);
@@ -574,6 +587,7 @@ impl Runtime {
                 return Err(err);
             }
             self.state.helper_installed=true;
+            self.state.helper_upgrade_required=false;
             self.state.tun=prefs.preferred_tun;
             self.kernel=Some(Kernel::Helper);
         }else{
@@ -658,9 +672,15 @@ impl Runtime {
             if toggle && !next.preferred_tun && !next.preferred_system_proxy {self.stop(app).await?;}
             else if previous.port!=next.port{
                 let source=self.profile(id)?.yaml;
-                let helper_available=Helper::call(Request::Status).await.is_ok();
+                let helper_status=Helper::call(Request::Status).await;
+                let helper_available=helper_status.is_ok();
+                let helper_compatible=helper_status.as_ref().is_ok_and(helper_client::is_compatible_status);
                 self.state.helper_installed=helper_available;
-                if next.preferred_tun && !helper_available{return Err(AppNotice::TunHelperRequired)}
+                self.state.helper_upgrade_required=helper_available && !helper_compatible;
+                if next.preferred_tun && !helper_compatible{
+                    self.publish(app);
+                    return Err(if helper_available{AppNotice::TunHelperUpgradeRequired}else{AppNotice::TunHelperRequired})
+                }
                 self.stop(app).await?;
                 if let Err(e)=self.start(app,&next,&source,false).await{let _=self.stop(app).await;return Err(e)}
                 loaded_mode = true;
@@ -687,8 +707,14 @@ impl Runtime {
                     let mut helper_verified = false;
                     if next.preferred_tun {
                         let status=Helper::call(Request::Status).await.map_err(|_|AppNotice::TunHelperRequired)?;
-                        if status["crashRecovery"].as_bool()!=Some(true){return Err(AppNotice::TunHelperUpgradeRequired)}
+                        if !helper_client::is_compatible_status(&status){
+                            self.state.helper_installed=true;
+                            self.state.helper_upgrade_required=true;
+                            self.publish(app);
+                            return Err(AppNotice::TunHelperUpgradeRequired)
+                        }
                         self.state.helper_installed=true;
+                        self.state.helper_upgrade_required=false;
                         helper_verified = true;
                     }
                     self.stop(app).await?;

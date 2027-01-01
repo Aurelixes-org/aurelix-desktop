@@ -68,6 +68,7 @@ function Hero({ plans }: { plans: Plan[] }) {
   const subAction = useAction();
   const copyAction = useAction();
   const [onboarding, setOnboarding] = useState(false);
+  const [upgradePrompt, setUpgradePrompt] = useState<'connect' | 'tun' | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -82,6 +83,10 @@ function Hero({ plans }: { plans: Plan[] }) {
   const mainBusy = !s || s.busy || action.busy;
   const toggleBusy = mainBusy || subAction.busy;
 
+  function isHelperUpgradeNotice(err: unknown) {
+    return (err as { kind?: string } | null)?.kind === 'tunHelperUpgradeRequired';
+  }
+
   async function connect(tun?: boolean) {
     if (!id) return command('connect', { id: null });
     if (needsNodeSync) {
@@ -90,7 +95,15 @@ function Hero({ plans }: { plans: Plan[] }) {
     }
     if (tun === true) await command('helper_install', { install: true });
     if (tun !== undefined) await preferences({ onboarded: true });
-    await command('connect', { id, ...(tun === undefined ? {} : { tun, systemProxy: true }) });
+    try {
+      await command('connect', { id, ...(tun === undefined ? {} : { tun, systemProxy: true }) });
+    } catch (err) {
+      if (tun === undefined && isHelperUpgradeNotice(err)) {
+        setUpgradePrompt('connect');
+        return;
+      }
+      throw err;
+    }
   }
 
   const runMain = (work: () => Promise<unknown>) => {
@@ -130,6 +143,10 @@ function Hero({ plans }: { plans: Plan[] }) {
               setOnboarding(true);
               return;
             }
+            if (id && !s?.running && s?.preferredTun && s?.helperUpgradeRequired) {
+              setUpgradePrompt('connect');
+              return;
+            }
             runMain(() => (s?.running ? command('disconnect') : connect()));
           }}
         >
@@ -167,8 +184,20 @@ function Hero({ plans }: { plans: Plan[] }) {
                 report({ kind: 'nodesNotSynced' });
                 return;
               }
+              if (enabled && s?.helperUpgradeRequired) {
+                setUpgradePrompt('tun');
+                return;
+              }
               if (enabled && !s?.helperInstalled) await command('helper_install', { install: true });
-              await preferences({ tun: enabled });
+              try {
+                await preferences({ tun: enabled });
+              } catch (err) {
+                if (enabled && isHelperUpgradeNotice(err)) {
+                  setUpgradePrompt('tun');
+                  return;
+                }
+                throw err;
+              }
             })}
           />
         </div>
@@ -203,6 +232,54 @@ function Hero({ plans }: { plans: Plan[] }) {
               {tun ? t.tunPromptInstallAndConnect : t.tunPromptUseSystemProxy}
             </button>
           ))}
+        </Dialog>
+      )}
+      {upgradePrompt && (
+        <Dialog title={t.tunUpgradeTitle} description={t.tunUpgradeMessage} close={() => setUpgradePrompt(null)}>
+          {upgradePrompt === 'connect'
+            ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUpgradePrompt(null);
+                      runMain(() => connect(false));
+                    }}
+                  >
+                    {t.tunPromptUseSystemProxy}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      setUpgradePrompt(null);
+                      runMain(() => connect(true));
+                    }}
+                  >
+                    {t.tunUpgradeAndConnect}
+                  </button>
+                </>
+              )
+            : (
+                <>
+                  <button type="button" onClick={() => setUpgradePrompt(null)}>
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      setUpgradePrompt(null);
+                      runSub(async () => {
+                        await command('helper_install', { install: true });
+                        await preferences({ tun: true });
+                      });
+                    }}
+                  >
+                    {t.tunUpgradeAction}
+                  </button>
+                </>
+              )}
         </Dialog>
       )}
     </Panel>

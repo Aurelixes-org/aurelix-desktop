@@ -5,8 +5,17 @@ use std::{io, path::PathBuf, pin::Pin, time::Duration};
 use tokio::io::{AsyncBufRead,AsyncBufReadExt,AsyncRead,AsyncWrite,AsyncWriteExt,BufReader};
 use uuid::Uuid;
 
+pub const HELPER_PROTOCOL_VERSION: u32 = 2;
+
+pub fn is_compatible_status(status: &Value) -> bool {
+    status["crashRecovery"].as_bool() == Some(true)
+        && status["protocolVersion"]
+            .as_u64()
+            .is_some_and(|version| version >= u64::from(HELPER_PROTOCOL_VERSION))
+}
+
 #[derive(Serialize,Deserialize,Clone)]
-#[serde(rename_all="camelCase",deny_unknown_fields)]
+#[serde(rename_all="camelCase")]
 pub struct StartOptions{
     pub profile:String,
     pub port:u16,
@@ -177,5 +186,55 @@ mod tests{
         let first:Value=serde_json::from_slice(&read_frame(&mut reader).await.unwrap()).unwrap();
         assert_eq!(first["profile"],"a\nb");
         assert!(matches!(serde_json::from_slice(&read_frame(&mut reader).await.unwrap()),Ok(Request::Ping)));
+    }
+
+    #[test]
+    fn start_options_ignores_unknown_future_fields(){
+        let payload = serde_json::json!({
+            "command": "startCore",
+            "profile": "proxies: []",
+            "port": 7890,
+            "allowLan": false,
+            "mode": "rule",
+            "logLevel": "info",
+            "tun": true,
+            "customRules": [],
+            "futureOption": {"nested": true}
+        });
+        let req: Request = serde_json::from_value(payload).unwrap();
+        assert!(matches!(req, Request::StartCore(opts) if opts.tun && opts.port == 7890));
+    }
+
+    #[test]
+    fn is_compatible_status_requires_crash_recovery_and_protocol_version(){
+        assert!(!is_compatible_status(&serde_json::json!({
+            "running": false,
+            "tun": false,
+            "crashRecovery": true
+        })));
+        assert!(!is_compatible_status(&serde_json::json!({
+            "running": false,
+            "tun": false,
+            "crashRecovery": true,
+            "protocolVersion": HELPER_PROTOCOL_VERSION - 1
+        })));
+        assert!(!is_compatible_status(&serde_json::json!({
+            "running": false,
+            "tun": false,
+            "crashRecovery": false,
+            "protocolVersion": HELPER_PROTOCOL_VERSION
+        })));
+        assert!(is_compatible_status(&serde_json::json!({
+            "running": false,
+            "tun": false,
+            "crashRecovery": true,
+            "protocolVersion": HELPER_PROTOCOL_VERSION
+        })));
+        assert!(is_compatible_status(&serde_json::json!({
+            "running": true,
+            "tun": true,
+            "crashRecovery": true,
+            "protocolVersion": HELPER_PROTOCOL_VERSION + 1
+        })));
     }
 }

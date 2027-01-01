@@ -263,7 +263,10 @@ fn create_pipe(owner_sid: &str, first: bool) -> io::Result<NamedPipeServer> {
     }
 }
 
-async fn run_server(mut shutdown: watch::Receiver<bool>) -> io::Result<()> {
+async fn run_server(
+    mut shutdown: watch::Receiver<bool>,
+    on_ready: impl FnOnce(),
+) -> io::Result<()> {
     let state = state_dir()?;
     let owner_sid = fs::read_to_string(state.join("owner"))?.trim().to_owned();
     if !is_valid_sid(&owner_sid) {
@@ -272,6 +275,7 @@ async fn run_server(mut shutdown: watch::Receiver<bool>) -> io::Result<()> {
     let runtime = Arc::new(Mutex::new(Runtime::new()?));
     let slots = Arc::new(Semaphore::new(32));
     let mut server = create_pipe(&owner_sid, true)?;
+    on_ready();
 
     diag_info!("helper", "Windows helper service listening on {PIPE}");
     let result = loop {
@@ -325,16 +329,26 @@ fn service_main(_args: Vec<OsString>) {
 
     let _ = status_handle.set_service_status(ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
-        current_state: ServiceState::Running,
-        controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        current_state: ServiceState::StartPending,
+        controls_accepted: ServiceControlAccept::empty(),
         exit_code: ServiceExitCode::Win32(0),
         checkpoint: 0,
-        wait_hint: Duration::default(),
+        wait_hint: Duration::from_secs(10),
         process_id: None,
     });
 
     let exit_code = match tokio::runtime::Runtime::new() {
-        Ok(rt) => match rt.block_on(run_server(rx)) {
+        Ok(rt) => match rt.block_on(run_server(rx, || {
+            let _ = status_handle.set_service_status(ServiceStatus {
+                service_type: ServiceType::OWN_PROCESS,
+                current_state: ServiceState::Running,
+                controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+                exit_code: ServiceExitCode::Win32(0),
+                checkpoint: 0,
+                wait_hint: Duration::default(),
+                process_id: None,
+            });
+        })) {
             Ok(()) => 0,
             Err(_) => 1,
         },

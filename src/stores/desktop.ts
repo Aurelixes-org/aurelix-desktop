@@ -31,6 +31,7 @@ export interface DesktopState {
   allowLan: boolean;
   logLevel: string;
   helperInstalled: boolean;
+  helperUpgradeRequired?: boolean;
   activePlanId: string | null;
   favorites: Array<{ group: string; node: string }>;
   autoUpdates: boolean;

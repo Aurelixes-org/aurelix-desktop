@@ -25,11 +25,28 @@ fn service_pid()->io::Result<u32>{
         Ok(state.dwProcessId)
     }
 }
+const ERROR_PIPE_BUSY: i32 = 231;
+const CONNECT_RETRY_ATTEMPTS: usize = 20;
+const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(100);
+
 pub(crate) fn connect()->io::Result<tokio::net::windows::named_pipe::NamedPipeClient>{
+    let pipe = wide(PIPE);
     unsafe{
-        // Exclude FILE_CREATE_PIPE_INSTANCE. Generic write implicitly requests that privilege.
-        let file=CreateFileW(wide(PIPE).as_ptr(),FILE_READ_DATA|FILE_WRITE_DATA,0,null(),OPEN_EXISTING,FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,null_mut());
-        if file==INVALID_HANDLE_VALUE{return Err(io::Error::last_os_error())}
+        let mut last_err = None;
+        let mut file = INVALID_HANDLE_VALUE;
+        for attempt in 0..CONNECT_RETRY_ATTEMPTS {
+            // Exclude FILE_CREATE_PIPE_INSTANCE. Generic write implicitly requests that privilege.
+            file=CreateFileW(pipe.as_ptr(),FILE_READ_DATA|FILE_WRITE_DATA,0,null(),OPEN_EXISTING,FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,null_mut());
+            if file!=INVALID_HANDLE_VALUE{break}
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt + 1 < CONNECT_RETRY_ATTEMPTS {
+                std::thread::sleep(CONNECT_RETRY_DELAY);
+                last_err = Some(err);
+                continue;
+            }
+            return Err(err);
+        }
+        if file==INVALID_HANDLE_VALUE{return Err(last_err.unwrap_or_else(io::Error::last_os_error))}
         let handle=OwnedHandle::from_raw_handle(file);
         let mut pid=0;
         if GetNamedPipeServerProcessId(handle.as_raw_handle(),&mut pid)==0{return Err(io::Error::last_os_error())}
